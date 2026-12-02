@@ -262,8 +262,8 @@ function dealCard(p){
   const phone=(p.phone||'').trim(), dial=phone.replace(/[^\d+]/g,'');
   const customer=p.person||p.client||'Не указано';
   const details=[['Заказчик',esc(customer)],['Телефон',dial&&/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone||'Не указан')],
-    ['Приезд',esc(p.arrival||'Не указано')],['Начало',esc(p.start||'Не указано')]];
-  return `<article class="deal sales-card" draggable="true" data-id="${esc(p.id)}">
+    ['Адрес',esc(p.venueAddress||'Не указан')],['Приезд',esc(p.arrival||'Не указано')],['Начало',esc(p.start||'Не указано')]];
+  return `<article class="deal sales-card" draggable="true" data-action="edit" ${recordAttrs('projects',p)}>
     <small>${esc([p.client&&p.client!==customer?p.client:'',services[p.service],p.date?shortDay(p.date):'Без даты'].filter(Boolean).join(' · '))}</small>
     ${btn('edit',`<strong>${esc(p.title)}</strong>`,'deal-open',recordAttrs('projects',p))}
     ${p.tentative?'<small>Под вопросом</small>':''}
@@ -395,6 +395,7 @@ function editor(kind,r=null,stage='lead'){
     const options=stageOptions(service), chosen=Object.hasOwn(options,current.stage||stage)?(current.stage||stage):Object.keys(options)[0];
     fields.push(field('Клиент',input('client',current.client,'maxlength="180"')),field('Контакт',input('contact',current.contact,'maxlength="180" placeholder="Например, Telegram или почта"')),
     field('Имя контакта',input('person',current.person,'maxlength="120"')),field('Телефон',input('phone',current.phone,'type="tel" maxlength="60"')),
+    field('Адрес проведения',input('venueAddress',current.venueAddress,'maxlength="500"'),true),
     field('Направление',select('service',services,service)),
     field('Этап',select('stage',options,chosen)),field('Ответственный',input('owner',current.owner,'maxlength="80"')));
     fields.push(`<div class="full loss-field" ${chosen==='lost'?'':'hidden'}>${field('Причина провала',input('lossReason',current.lossReason,'list="loss-reasons" maxlength="500" '+(chosen==='lost'?'required':'')),true)}
@@ -546,7 +547,7 @@ async function refreshLive(force=false){
   catch(err){if(err.status===404&&user){state=await api('state');taskProject='';render();}else if(err.status===401){user='';state=demo();render();notify('Войдите в CRM заново.');}}
 }
 document.addEventListener('click',async ev=>{
-  const b=ev.target.closest('[data-action]');if(!b||saving)return;
+  const b=ev.target.closest('a[href], [data-action]');if(!b?.dataset.action||saving)return;
   const {action,kind,id,stage,day,month}=b.dataset;
   try{
     if(action==='close'){dialog.close();return;}

@@ -1,7 +1,6 @@
-.sales-card { position:relative; cursor:grab; }
+.sales-card { position:relative; cursor:pointer; }
 .sales-card:focus-within { outline:2px solid #97423a; outline-offset:2px; }
 .sales-card .deal-open { display:block; padding:4px 0 7px; color:inherit; font:600 16px/1.26 "Golos Text",sans-serif; text-align:left; overflow-wrap:anywhere; }
-.sales-card .deal-open::after { content:""; position:absolute; inset:0; border-radius:12px; }
 .sales-card .deal-contacts { display:grid; gap:4px; margin:4px 0 10px; font-size:12px; }
 .deal-contacts div { display:grid; grid-template-columns:58px minmax(0,1fr); gap:5px; }
 .deal-contacts dt { color:#6b5245; }.deal-contacts dd { margin:0; overflow-wrap:anywhere; color:#382722; }
