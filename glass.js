@@ -1,19 +1,31 @@
-// The curved calendar rim samples the same scene at a slightly higher magnification.
-// Its centre stays transparent so native backdrop-filter handles the moving background.
+// The narrow rounded rim refracts a magnified sample of the fixed studio photograph.
+let surfaces=[];
 let observer;
-export function fitCalendarGlass(){
-  observer?.disconnect();
-  const scene=document.querySelector('.feature-grid'), lens=scene?.querySelector('.week');
-  if(!lens)return;
-  function fit(){
-    const a=scene.getBoundingClientRect(), b=lens.getBoundingClientRect();
-    const scale=Math.max(a.width/1500,a.height/500);
-    const w=1500*scale, h=500*scale, zoom=1.075;
-    const positionX=parseFloat(getComputedStyle(scene).backgroundPositionX)/100;
-    const left=(a.width-w)*positionX-(b.left-a.left);
-    const top=(a.height-h)*.52-(b.top-a.top);
-    lens.style.setProperty('--image-size',`${w*zoom}px ${h*zoom}px`);
-    lens.style.setProperty('--image-offset',`${left*zoom-(zoom-1)*b.width/2}px ${top*zoom-(zoom-1)*b.height/2}px`);
+let frame=0;
+function sampleGlass(){
+  frame=0;
+  if(!surfaces.length)return;
+  const width=document.documentElement.clientWidth, height=window.innerHeight;
+  const scale=Math.max(width/1800,height/1014), w=1800*scale, h=1014*scale;
+  const zoom=1.055;
+  const layout=surfaces.map(node=>({node,rect:node.getBoundingClientRect()}));
+  for(const {node,rect} of layout){
+    if(!rect.width||rect.bottom<0||rect.top>height)continue;
+    const left=(width-w)*.5-rect.left, top=(height-h)*.5-rect.top;
+    node.style.setProperty('--sample-size',`${w*zoom}px ${h*zoom}px`);
+    node.style.setProperty('--sample-position',`${left*zoom-(zoom-1)*rect.width/2}px ${top*zoom-(zoom-1)*rect.height/2}px`);
   }
-  observer=new ResizeObserver(fit);observer.observe(scene);observer.observe(lens);fit();
 }
+function schedule(){if(!frame&&surfaces.length)frame=requestAnimationFrame(sampleGlass);}
+export function fitGlassSurfaces(){
+  observer?.disconnect();
+  surfaces=[...document.querySelectorAll('.glass-pane')];
+  if(!surfaces.length)return;
+  observer=new ResizeObserver(schedule);
+  for(const node of surfaces)observer.observe(node);
+  sampleGlass();
+}
+window.addEventListener('scroll',schedule,{passive:true});
+window.addEventListener('resize',schedule,{passive:true});
+// An already cached entry module can still request the previous export during an update.
+export const fitCalendarGlass=fitGlassSurfaces;

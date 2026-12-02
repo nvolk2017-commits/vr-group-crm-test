@@ -32,7 +32,7 @@ export function seed() {
     const month=monthAt(now,i-5);
     [['Оплата VR-зоны','Мероприятия','in',income*.6],['Разработка квеста','Разработка','in',income*.4],['Аренда площадки','Аренда','out',cost*.6],['Техническая команда','Команда','out',cost*.4]].forEach(([title,category,direction,sum],j)=>{
       const day=new Date(month); day.setDate(i===5?Math.min(now.getDate(),3+j*5):3+j*5);
-      entries.push({id:'f'+i+j,title,category,direction,cents:Math.round(sum*100),date:dayKey(day),note:'',revision:1});
+      entries.push({id:'f'+i+j,projectId:i===5&&j===0?'p0':'',title,category,direction,cents:Math.round(sum*100),date:dayKey(day),note:'',revision:1});
     });
   });
   return {projects,events,entries};

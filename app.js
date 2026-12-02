@@ -1,4 +1,4 @@
-import {fitCalendarGlass} from './glass.js';
+import {fitGlassSurfaces} from './glass.js';
 import {services,stages,categories,routes,dayKey,fromKey,offset,monthAt,formatDay,shortDay,rub,seed} from './data.js';
 import {icon} from './icons.js';
 const $=q=>document.querySelector(q);
@@ -9,6 +9,7 @@ const monthName=d=>cap(d.toLocaleDateString('ru-RU',{month:'long',year:'numeric'
 const dateLabel=s=>formatDay(s,{day:'numeric',month:'long'});
 const demoKey='vrgroup.crm.demo.v1';
 const publishedDemo=document.documentElement.dataset.mode==='public-demo';
+const protectedWorkspace=document.documentElement.dataset.mode==='workspace';
 let state, user='', screen='', query='', calendarDay=today, weekDay=today;
 let financeMonth=today.slice(0,7), direction='all', graphMonths=6, toastTimer, dialogRecord, saving=false;
 let serverUnavailable=false, mobileStage='lead', serviceFilter='all';
@@ -32,27 +33,55 @@ async function api(path,method='GET',body){
 }
 function demo(){
   user='';
+  if(protectedWorkspace)return {projects:[],events:[],entries:[]};
   try{const saved=JSON.parse(localStorage.getItem(demoKey));if(saved&&['projects','events','entries'].every(k=>Array.isArray(saved[k])))return saved;}catch{}
   return seed();
 }
 function render(){
+  document.body.dataset.view=protectedWorkspace&&!user?'login':(Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview');
+  if(protectedWorkspace&&!user){
+    document.title='Вход · VR GROUP';
+    $('#app').innerHTML=`<main id="content" class="workspace-gate">${logo()}<h1>Рабочая <em>CRM</em></h1><p>Проекты, календарь и финансы команды VR GROUP</p>${serverUnavailable?'<p role="alert">Сервер временно недоступен. Обновите страницу.</p>':btn('login','Войти','primary')}</main>`;
+    fitGlassSurfaces();
+    return;
+  }
   const hash=location.hash.slice(1);screen=Object.hasOwn(routes,hash)?hash:'overview';
   const actions={overview:['projects','Новый проект'],projects:['projects','Новый проект'],calendar:['events','Событие'],finance:['entries','Операция']};
   const titles={...routes,overview:'Обзор студии',projects:'Канбан проектов'};
   const [kind,action]=actions[screen];
   const heading={overview:'Обзор <em>студии</em>',projects:'Канбан <em>проектов</em>',calendar:'Календарь',finance:'Финансы'}[screen];
+  const hour=new Date().getHours();
+  const greeting=hour<5?'Доброй ночи':hour<12?'Доброе утро':hour<18?'Добрый день':'Добрый вечер';
+  const pageHeading=screen==='overview'?`${greeting}, <span>${esc(user||'VR GROUP')}</span>`:heading;
   document.title=titles[screen]+' · VR GROUP';
   $('#app').innerHTML=`<aside>${logo()}<div class="nav-title">Рабочее пространство</div><nav aria-label="Основная навигация">${Object.keys(routes).map(navLink).join('')}</nav><div class="account"><span class="avatar">${user?esc(user.trim().slice(0,1).toUpperCase()):icon('user')}</span><div><b>${esc(user||'Гость')}</b><small>${user?'Сотрудник':'Демонстрация'}</small></div>${tool(user?'logout':'login',user?'logout':'login',user?'Выйти':'Войти')}</div></aside>
   <div class="shell"><header><div class="crumb"><span class="mobile-brand">VR<span>·</span>GROUP</span><span class="desktop-crumb">Рабочее пространство</span><span class="slash">/</span><b>${routes[screen]}</b></div><div class="head-account">${user?`<span class="session-dot"></span>${esc(user)} ${tool('logout','logout','Выйти')}`:'<span class="demo-label">Демо</span>'+btn('login',(publishedDemo?'О стенде':icon('login',16)+' Войти'),'login-btn')}</div></header>
-  <main id="content" tabindex="-1">${serverUnavailable?'<p role="alert" class="notice">Сервер недоступен. Открыта локальная демонстрация.</p>':''}<div class="page-title"><div><p class="dateline">${cap(formatDay(today,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(' г.',''))}</p><h1>${heading}</h1></div>${btn('new',icon('plus')+action,'primary',`data-kind="${kind}"`)}</div>
+  <main id="content" tabindex="-1">${serverUnavailable?'<p role="alert" class="notice">Сервер недоступен. Открыта локальная демонстрация.</p>':''}<div class="page-title"><div><p class="dateline">${cap(formatDay(today,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(' г.',''))}</p><h1>${pageHeading}</h1></div><div class="page-actions">${screen==='overview'?'<a class="calendar-shortcut" href="#calendar">'+icon('calendar',15)+'Календарь</a>':''}${btn('new',icon('plus')+action,'primary',`data-kind="${kind}"`)}</div></div>
   <div id="view">${({overview:dashboard,projects:projects,calendar:calendar,finance:finance})[screen]()}</div></main></div>
   <nav class="bottom-nav" aria-label="Навигация на телефоне">${Object.keys(routes).map(navLink).join('')}</nav>`;
-  fitCalendarGlass();
+  fitGlassSurfaces();
 }
 function spotlight(){
   const pool=state.projects.filter(p=>p.stage!=='done').sort(projectSort);
   const p=pool.find(p=>p.stage==='work'&&p.date>=today)||pool.find(p=>p.stage==='work')||pool[0];
-  return `<section class="spotlight"><div class="spot-content"><div class="spot-tag">${icon('layers',15)} Проект в фокусе</div><h2>${p?esc(p.title):'Первый проект'}</h2><p>${p?[esc(p.client),p.date?dateLabel(p.date):''].filter(Boolean).join(' <span>·</span> '):'Добавьте проект студии'}</p>${p?btn('edit','Карточка проекта '+icon('arrow',16),'spot-btn',recordAttrs('projects',p)):btn('new','Создать проект '+icon('plus',16),'spot-btn','data-kind="projects"')}</div></section>`;
+  const paid=p?paidFor(p.id):0;
+  const percent=p?.cents?Math.round(paid/p.cents*100):null;
+  const fill=Math.min(100,Math.max(0,percent||0));
+  const parts=(p?.title||'Первая сделка').trim().split(/\s+/);
+  const firstWord=parts.shift();
+  const title=esc(firstWord)+(parts.length?' <em>'+esc(parts.join(' '))+'</em>':'');
+  const facts=p?[['Стоимость',p.cents],['Оплачено',paid],['Остаток',p.cents-paid]]:[];
+  const subtitle=p?[p.client,p.date?dateLabel(p.date):'',stages[p.stage]].filter(Boolean).map(esc).join(' · '):'Добавьте первую сделку команды';
+  return `<section class="pulse-card glass-pane"><div class="pulse-copy">
+    <span class="pulse-label"><i></i>Сделка в фокусе</span><h2>${title}</h2><p>${subtitle}</p>
+    <dl class="pulse-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${rub(value)}</dd></div>`).join('')}</dl>
+    <div class="pulse-links">${p?btn('edit','Открыть сделку '+icon('diagonal',14),'pulse-open',recordAttrs('projects',p)):btn('new','Создать сделку '+icon('plus',14),'pulse-open','data-kind="projects"')}<a href="#projects">Канбан ${icon('arrow',14)}</a></div>
+    </div><div class="orbit"><div class="orbit-meter" aria-label="Доля оплаты ${percent===null?'не рассчитана':percent+'%'}">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="orbit-track" cx="60" cy="60" r="52"/><circle class="orbit-fill" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${fill} 100" opacity="${fill?1:0}"/></svg>
+    <div><b>${percent===null?'—':percent+'%'}</b><small>оплачено</small></div></div>
+    <span class="orbit-lens" aria-hidden="true"></span>
+    ${p?.date?btn('project-day',icon('calendar',17),'orbit-pin orbit-date',`data-day="${p.date}" aria-label="В календарь на ${dateLabel(p.date)}" title="Открыть дату сделки"`):''}
+    ${p?.owner?`<span class="orbit-pin orbit-person" title="${esc(p.owner)}">${esc(p.owner.slice(0,1))}</span>`:''}</div></section>`;
 }
 function eventRows(day,compact=false){
   const items=sortedEvents(day);
@@ -60,9 +89,21 @@ function eventRows(day,compact=false){
 }
 function week(){
   const date=fromKey(weekDay), monday=offset(date,-((date.getDay()+6)%7));
-  return `<section class="panel week"><div class="section-head"><h2>Расписание</h2><a href="#calendar" class="tool" aria-label="Открыть календарь">${icon('diagonal')}</a></div>
-  <div class="week-caption"><b>${monthName(date)}</b><div>${tool('week-prev','left','Предыдущая неделя')}${tool('week-next','right','Следующая неделя')}</div></div><div class="week-strip">${Array.from({length:7},(_,i)=>{const d=offset(monday,i),s=dayKey(d);return btn('week-day',`<small>${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</small><b>${d.getDate()}</b>`,'week-day '+(s===weekDay?'selected':''),`data-day="${s}" aria-label="${dateLabel(s)}" aria-pressed="${s===weekDay}"`);}).join('')}</div>
-  <div class="week-list">${eventRows(weekDay,true)}</div></section>`;
+  const days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+  const events=sortedEvents(weekDay).map(r=>({kind:'events',r,time:r.time}));
+  const deals=state.projects.filter(r=>r.date===weekDay&&r.stage!=='done').map(r=>({kind:'projects',r,time:r.start||r.arrival||''}));
+  const schedule=[...events,...deals].sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+  const next=state.projects.filter(r=>r.stage!=='done'&&r.date>weekDay).sort(projectSort)[0];
+  return `<section class="planner glass-pane"><div class="planner-head">
+    <span class="planner-number">${String(date.getDate()).padStart(2,'0')}</span><div><h2>${cap(formatDay(weekDay,{weekday:'long'}))}</h2><small>${monthName(date)}</small></div>
+    ${tool('project-day','calendar','Открыть выбранный день в календаре',`data-day="${weekDay}"`)}</div>
+    <div class="planner-nav">${tool('week-prev','left','Предыдущая неделя')}<div class="planner-days">${days.map((label,i)=>{
+      const d=offset(monday,i),key=dayKey(d),hasItems=state.events.some(r=>r.date===key)||state.projects.some(r=>r.date===key&&r.stage!=='done');
+      return btn('week-day',`<small>${label}</small><b>${d.getDate()}</b><i class="${hasItems?'has-items':''}"></i>`,'planner-day',`data-day="${key}" aria-label="${dateLabel(key)}" aria-pressed="${key===weekDay}"`);
+    }).join('')}</div>${tool('week-next','right','Следующая неделя')}</div>
+    <div class="planner-list">${schedule.length?schedule.slice(0,2).map(({kind,r,time})=>btn('edit',`<time>${time||'День'}</time><span><b>${esc(r.title)}</b><small>${kind==='events'?categories[r.category]:stages[r.stage]}</small></span>`,'planner-row',recordAttrs(kind,r))).join(''):'<p class="planner-empty">На этот день записей нет</p>'}
+    ${!schedule.length&&next?btn('edit',`<time>${shortDay(next.date)}</time><span><small>Ближайшая сделка</small><b>${esc(next.title)}</b></span>`,'planner-row',recordAttrs('projects',next)):''}
+    ${schedule.length>2?btn('project-day','Все записи ('+schedule.length+') '+icon('arrow',12),'planner-more',`data-day="${weekDay}"`):''}</div></section>`;
 }
 function stats(items,includeProjects=false){
   const t=totals(items),period=includeProjects?'За текущий месяц':monthName(fromKey(financeMonth+'-01'));
@@ -85,7 +126,29 @@ function projectList(){
   const records=state.projects.filter(r=>r.stage!=='done').sort(projectSort).slice(0,4);
   return `<section class="panel project-list"><div class="section-head"><h2>Проекты студии</h2><a class="tool" aria-label="Открыть канбан" href="#projects">${icon('diagonal')}</a></div>${records.map(r=>btn('edit',`<span class="project-glyph">${icon(r.stage==='work'?'grid':'bag',18)}</span><div><strong>${esc(r.title)}</strong><small>${esc(r.client)||'Без клиента'}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join('')||empty('Пока нет активных проектов')}</section>`;
 }
-function dashboard(){return `<div class="feature-grid">${spotlight()}${week()}</div>${stats(monthEntries(today.slice(0,7)),true)}<div class="analysis-grid">${chart()}${projectList()}</div>`;}
+function sparkline(values){
+  const lo=Math.min(...values),range=Math.max(...values)-lo;
+  const points=values.map((v,i)=>[2+i*14,range?28-(v-lo)*24/range:16]);
+  const path=points.map(([x,y],i)=>`${i?'L':'M'}${x} ${y.toFixed(2)}`).join(' ');
+  return `<svg class="trend" viewBox="0 0 76 32" aria-hidden="true"><path d="${path}"/><circle cx="72" cy="${points.at(-1)[1]}" r="2.4"/></svg>`;
+}
+function overviewStats(){
+  const months=Array.from({length:6},(_,i)=>totals(monthEntries(dayKey(monthAt(fromKey(today),i-5)).slice(0,7))));
+  const cash=months.at(-1), active=state.projects.filter(p=>p.stage!=='done');
+  const pending=active.filter(p=>p.stage==='pending').length;
+  const metrics=[
+    {label:'Активные сделки',value:active.length,detail:`Под вопросом · ${pending}`,symbol:'layers',link:'#projects'},
+    {label:'Расходы',value:rub(cash.out),detail:'За текущий месяц',values:months.map(m=>m.out),symbol:'up',direction:'out'},
+    {label:'Доходы',value:rub(cash.in),detail:'За текущий месяц',values:months.map(m=>m.in),symbol:'down',direction:'in',accent:true},
+    {label:'Чистый поток',value:rub(cash.in-cash.out),detail:'Доходы минус расходы',values:months.map(m=>m.in-m.out),symbol:'balance',direction:'all'}
+  ];
+  return `<section class="dashboard-kpis" aria-label="Показатели студии">${metrics.map(m=>{
+    const inner=`<span class="kpi-top"><i>${icon(m.symbol,18)}</i><span>${m.values?'6 мес.':'Канбан'} ${icon('diagonal',11)}</span></span><strong>${m.value}</strong><span class="kpi-label">${m.label}</span><small>${m.detail}</small>${m.values?sparkline(m.values):''}`;
+    const cls='glass-kpi glass-pane'+(m.accent?' coral-kpi':'');
+    return m.link?`<a href="${m.link}" class="${cls}">${inner}</a>`:btn('current-finance',inner,cls,`data-direction="${m.direction}" title="Открыть финансы. График за шесть месяцев"`);
+  }).join('')}</section>`;
+}
+function dashboard(){return `<div class="glass-overview-grid">${spotlight()}${week()}</div>${overviewStats()}<div class="analysis-grid">${chart()}${projectList()}</div>`;}
 function paidFor(projectId){
   return state.entries.filter(r=>r.direction==='in'&&r.projectId===projectId).reduce((sum,r)=>sum+r.cents,0);
 }
@@ -236,6 +299,8 @@ document.addEventListener('click',async ev=>{
     if(action==='back-edit'){editor(dialogRecord.kind,dialogRecord.record);return;}
     if(action==='delete'){busy(true);try{await mutate(dialogRecord.kind,dialogRecord.record,{},true);dialog.close();render();notify('Запись удалена');}finally{busy(false);}return;}
     if(action==='select-stage')mobileStage=stage;
+    if(action==='project-day'){calendarDay=day;location.hash='calendar';return;}
+    if(action==='current-finance'){financeMonth=today.slice(0,7);direction=b.dataset.direction;location.hash='finance';return;}
     if(action==='week-day')weekDay=day;
     if(action==='week-prev'||action==='week-next')weekDay=dayKey(offset(fromKey(weekDay),action==='week-prev'?-7:7));
     if(action==='calendar-day')calendarDay=day;
@@ -275,6 +340,6 @@ async function start(){
     state=latest;user=state.user;mobileStage=state.projects.find(p=>p.stage!=='done')?.stage||'lead';
   }
   catch(err){serverUnavailable=err.status!==401;state=demo();}
-  render();if(location.hash==='#login'&&!user)login();
+  render();if((protectedWorkspace||location.hash==='#login')&&!user&&!serverUnavailable)login();
 }
 start();
