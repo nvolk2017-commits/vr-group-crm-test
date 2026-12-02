@@ -1,4 +1,4 @@
-import {defaultStages,openDeal,isAdvance,stagesFor,normalizeDemo,validateStages} from './sales.js';
+import {leadSources,ruleFields,applicableRules,missingFields,defaultStages,openDeal,isAdvance,stagesFor,normalizeDemo,validateStages} from './sales.js?v=7';
 import {updateDock,clearDock} from './dock.js';
 import {fitGlassSurfaces} from './glass.js';
 import {services,categories,routes,dayKey,fromKey,offset,monthAt,formatDay,shortDay,rub,seed,taskStatuses,priorities,demoMembers} from './data.js';
@@ -131,7 +131,7 @@ function spotlight(){
   const firstWord=parts.shift();
   const title=esc(firstWord)+(parts.length?' <em>'+esc(parts.join(' '))+'</em>':'');
   const facts=p?[['Стоимость',p.cents],['Оплачено',paid],['Остаток',p.cents-paid]]:[];
-  const subtitle=p?[p.client,p.date?dateLabel(p.date):'',stageName(p.stage)].filter(Boolean).map(esc).join(' · '):'Добавьте первую сделку команды';
+  const subtitle=p?[p.person||p.client||leadSources[p.leadSource],p.date?dateLabel(p.date):'',stageName(p.stage)].filter(Boolean).map(esc).join(' · '):'Добавьте первую сделку команды';
   return `<section class="pulse-card glass-pane"><div class="pulse-copy">
     <span class="pulse-label"><i></i>Сделка в фокусе</span><h2>${title}</h2><p>${subtitle}</p>
     <dl class="pulse-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${rub(value)}</dd></div>`).join('')}</dl>
@@ -185,7 +185,7 @@ function chart(){
 }
 function projectList(){
   const records=state.projects.filter(openDeal).sort(projectSort).slice(0,4);
-  return `<section class="panel project-list"><div class="section-head"><h2>Проекты студии</h2><a class="tool" aria-label="Открыть канбан" href="#projects">${icon('diagonal')}</a></div>${records.map(r=>btn('edit',`<span class="project-glyph">${icon(r.stage==='work'?'grid':'bag',18)}</span><div><strong>${esc(r.title)}</strong><small>${esc(r.client)||'Без клиента'}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join('')||empty('Пока нет активных проектов')}</section>`;
+  return `<section class="panel project-list"><div class="section-head"><h2>Проекты студии</h2><a class="tool" aria-label="Открыть канбан" href="#projects">${icon('diagonal')}</a></div>${records.map(r=>btn('edit',`<span class="project-glyph">${icon(r.stage==='work'?'grid':'bag',18)}</span><div><strong>${esc(r.title)}</strong>${r.person||r.client||r.leadSource?`<small>${esc(r.person||r.client||leadSources[r.leadSource])}</small>`:''}</div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join('')||empty('Пока нет активных проектов')}</section>`;
 }
 function sparkline(values){
   const lo=Math.min(...values),range=Math.max(...values)-lo;
@@ -278,7 +278,8 @@ function dealCard(p){
   const phone=cardValue(p.phone),dial=phone.replace(/[^\d+]/g,'');
   const client=cardValue(p.client),customer=cardValue(p.person)||client;
   const meta=[client!==customer?client:'',p.service&&services[p.service],p.date&&shortDay(p.date)].filter(Boolean).join(' · ');
-  const details=[['Заказчик',esc(customer)],['Телефон',/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone)],
+  const details=[['Заказчик',esc(customer)],['Источник',esc(leadSources[p.leadSource])],
+    ['Агентство',p.leadSource==='agency'&&esc(cardValue(p.agencyName))],['Менеджер',p.leadSource==='agency'&&esc(cardValue(p.agencyManager))],['Телефон',/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone)],
     ['Адрес',esc(cardValue(p.venueAddress))],['Приезд',esc(cardValue(p.arrival))],['Начало',esc(cardValue(p.start))]].filter(([,value])=>value);
   return `<article class="deal sales-card" draggable="true" data-action="edit" ${recordAttrs('projects',p)}>
     ${meta?`<small>${esc(meta)}</small>`:''}
@@ -297,7 +298,7 @@ function stageTotals(){
 }
 const stageAmount=(amounts,id)=>`<small class="stage-amount" title="Стоимость всех сделок этапа">${rub(amounts.get(id)||0)}</small>`;
 function board(amounts){
-  const hits=filteredDeals().filter(p=>[p.title,p.client,p.owner,p.contact,p.person,p.phone].join(' ').toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')));
+  const hits=filteredDeals().filter(p=>[p.title,p.client,p.owner,p.contact,p.person,p.phone,leadSources[p.leadSource],p.agencyName,p.agencyManager].join(' ').toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')));
   const stages=stagesFor(pipelineStages(),serviceFilter);
   if(!stages.some(s=>s.id===mobileStage))mobileStage=stages[0].id;
   return stages.map(({id:stage,label})=>{
@@ -318,7 +319,7 @@ function calendar(){
   return `<div class="calendar-layout"><section class="panel month"><div class="section-head"><h2>${monthName(date)}</h2><div class="controls">${btn('today','Сегодня','subtle')}${tool('month-prev','left','Предыдущий месяц')}${tool('month-next','right','Следующий месяц')}</div></div><div class="month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="weekday">${d}</span>`).join('')}${Array.from({length:days},(_,i)=>{
     const d=offset(start,i),s=dayKey(d),ev=sortedEvents(s), tasks=tasksDue(s), due=state.projects.filter(r=>r.date===s&&openDeal(r));
     return btn('calendar-day',`<b>${d.getDate()}</b><span class="day-markers">${ev.length?'<i></i>':''}${(due.length||tasks.length)?'<i class="due"></i>':''}</span><small>${esc(ev[0]?.title||due[0]?.title||tasks[0]?.title||'')}</small>`,'day '+(d.getMonth()!==date.getMonth()?'outside ':'')+(s===today?'is-today ':'')+(s===calendarDay?'selected':''),`data-day="${s}" aria-pressed="${s===calendarDay}" aria-label="${dateLabel(s)}, событий ${ev.length}, сделок ${due.length}, задач ${tasks.length}"`);
-  }).join('')}</div><div class="legend"><span><i class="in"></i>Событие</span><span><i class="due"></i>Срок сделки или задачи</span></div></section><section class="panel agenda"><div class="section-head"><h2>${dateLabel(calendarDay)}</h2>${tool('new','plus','Добавить событие','data-kind="events"')}</div>${eventRows(calendarDay)}${tasksDue(calendarDay).length?'<h3>Задачи на эту дату</h3>'+tasksDue(calendarDay).map(t=>btn('edit',esc((t.dueTime?t.dueTime+' · ':'')+t.title),'agenda-task',recordAttrs('tasks',t))).join(''):''}${deadlines.length?'<h3>Сделки на эту дату</h3>'+deadlines.map(r=>btn('edit',`<div><strong>${esc(r.title)}</strong><small>${[esc(r.client),scheduleLine(r)].filter(Boolean).join(' · ')}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join(''):''}</section></div>`;
+  }).join('')}</div><div class="legend"><span><i class="in"></i>Событие</span><span><i class="due"></i>Срок сделки или задачи</span></div></section><section class="panel agenda"><div class="section-head"><h2>${dateLabel(calendarDay)}</h2>${tool('new','plus','Добавить событие','data-kind="events"')}</div>${eventRows(calendarDay)}${tasksDue(calendarDay).length?'<h3>Задачи на эту дату</h3>'+tasksDue(calendarDay).map(t=>btn('edit',esc((t.dueTime?t.dueTime+' · ':'')+t.title),'agenda-task',recordAttrs('tasks',t))).join(''):''}${deadlines.length?'<h3>Сделки на эту дату</h3>'+deadlines.map(r=>btn('edit',`<div><strong>${esc(r.title)}</strong><small>${[esc(r.person||r.client||leadSources[r.leadSource]),scheduleLine(r)].filter(Boolean).join(' · ')}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join(''):''}</section></div>`;
 }
 function finance(){
   const items=monthEntries(financeMonth), rows=items.filter(r=>direction==='all'||r.direction===direction).sort((a,b)=>b.date.localeCompare(a.date));
@@ -332,7 +333,8 @@ function showDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal
 function modalHead(title){return `<div class="modal-head"><h2 id="modal-title">${title}</h2>${tool('close','close','Закрыть')}</div>`;}
 function collectStages(){
   return [...dialog.querySelectorAll('.pipeline-row')].map(row=>({
-    id:row.dataset.key,label:row.querySelector('input').value.trim(),service:row.querySelector('select')?.value||''
+    id:row.dataset.key,label:row.querySelector('input[name=stageLabel]').value.trim(),service:row.querySelector('select')?.value||'',
+    required:[...row.querySelectorAll('[name=stageRule]:checked')].map(input=>input.value)
   }));
 }
 function pipelineEditor(focusId){
@@ -341,17 +343,44 @@ function pipelineEditor(focusId){
     const fixed=s.id==='done'||s.id==='lost';
     const used=state.projects.some(p=>p.stage===s.id);
     return `<li class="pipeline-row" data-key="${esc(s.id)}">
-      <label>Название этапа<input value="${esc(s.label)}" maxlength="60" required></label>
+      <label>Название этапа<input name="stageLabel" value="${esc(s.label)}" maxlength="60" required></label>
       ${fixed?`<small class="stage-outcome">${s.id==='done'?'Успешное закрытие':'Закрытие с причиной'}</small>`:
         `<label>Направление ${select('scope',targets,s.service)}</label>`}
       <div class="pipeline-buttons">
       ${btn('pipeline-up','↑','subtle',`aria-label="Поднять этап" ${i===0?'disabled':''}`)}
       ${btn('pipeline-down','↓','subtle',`aria-label="Опустить этап" ${i===stages.length-1?'disabled':''}`)}
-      ${!fixed?btn('pipeline-remove',icon('trash',15),'subtle',`aria-label="Удалить этап" ${used?'disabled title="Сначала перенесите сделки с этого этапа"':''}`):''}</div></li>`;
+      ${!fixed?btn('pipeline-remove',icon('trash',15),'subtle',`aria-label="Удалить этап" ${used?'disabled title="Сначала перенесите сделки с этого этапа"':''}`):''}</div>
+      <details class="stage-rules"><summary>Обязательные поля <span>${s.required?.length||0}</span></summary>
+        <fieldset><legend>Для входа в этап «${esc(s.label)}»</legend>
+        ${Object.entries(ruleFields).map(([k,label])=>`<label><input type="checkbox" name="stageRule" value="${k}" ${s.required?.includes(k)?'checked':''}>${esc(label)}${k==='agencyName'||k==='agencyManager'?' (для агентства)':''}</label>`).join('')}</fieldset>
+      </details></li>`;
   }).join('');
   showDialog(`${modalHead('Этапы воронки')}<form id="pipeline-form"><ol class="pipeline-rows">${rows}</ol>
     ${btn('pipeline-add','+ Добавить этап','subtle')}${errorBox}<div class="modal-actions">${btn('close','Отмена','subtle')}<button class="primary">Сохранить этапы</button></div></form>`);
   if(focusId)dialog.querySelector(`[data-key="${focusId}"] input`)?.focus();
+}
+const ruleInput={cents:'amount',advance:'advanceAmount'};
+function syncProjectRules(form){
+  const stage=pipelineStages().find(s=>s.id===form.elements.stage.value);
+  const agency=form.elements.leadSource.value==='agency';
+  form.querySelector('.agency-fields').hidden=!agency;
+  for(const k of ['agencyName','agencyManager'])form.elements[k].disabled=!agency;
+  const values=Object.fromEntries(new FormData(form));
+  values.cents=Math.round(Number(values.amount)*100);
+  values.advance={cents:Math.round(Number(values.advanceAmount)*100)};
+  const previous=dialogRecord.record,paid=previous?advanceFor(previous.id):0;
+  const rules=applicableRules(stage,values,previous?.stage);
+  for(const k of Object.keys(ruleFields)){
+    const input=form.elements[ruleInput[k]||k],required=rules.includes(k)&&!(k==='advance'&&paid>0);
+    input.required=required;
+    input.closest('.field').classList.toggle('stage-required',required);
+    if(k==='advance'||k==='cents')input.min=required?'0.01':'0';
+  }
+  const missing=missingFields(rules,values,paid);
+  const hint=form.querySelector('.stage-hint');
+  hint.hidden=!missing.length;
+  hint.textContent=missing.length?'Для этапа «'+stage.label+'» заполните: '+missing.map(k=>ruleFields[k]).join(', ')+'.':'';
+  return missing;
 }
 function syncLossField(form){
   const isLost=form.elements.stage.value==='lost';
@@ -443,11 +472,16 @@ function editor(kind,r=null,stage='lead'){
   if(p){
     const service=current.service??(pipelineStages().find(s=>s.id===stage)?.service||(serviceFilter==='all'?'':serviceFilter));
     const options=stageOptions(service), chosen=Object.hasOwn(options,current.stage||stage)?(current.stage||stage):Object.keys(options)[0];
-    fields.push(field('Клиент',input('client',current.client,'maxlength="180"')),field('Контакт',input('contact',current.contact,'maxlength="180" placeholder="Например, Telegram или почта"')),
+    fields.push(field('Откуда пришло',select('leadSource',{'':'Выбрать источник',...leadSources},current.leadSource||'')),
+    field('Контакт',input('contact',current.contact,'maxlength="180" placeholder="Например, Telegram или почта"')),
     field('Имя контакта',input('person',current.person,'maxlength="120"')),field('Телефон',input('phone',current.phone,'type="tel" maxlength="60"')),
     field('Адрес проведения',input('venueAddress',current.venueAddress,'maxlength="500"'),true),
     field('Направление',select('service',services,service)),
     field('Этап',select('stage',options,chosen)),field('Ответственный',input('owner',current.owner,'maxlength="80"')));
+    fields.splice(2,0,`<div class="full agency-fields" ${current.leadSource==='agency'?'':'hidden'}>
+      ${field('Название агентства',input('agencyName',current.agencyName,'maxlength="180"'))}
+      ${field('Менеджер агентства',input('agencyManager',current.agencyManager,'maxlength="180"'))}</div>`);
+    if(current.client)fields.push(`<p class="full legacy-customer">Заказчик из прежней карточки: ${esc(current.client)}</p>`);
     fields.push(`<div class="full loss-field" ${chosen==='lost'?'':'hidden'}>${field('Причина провала',input('lossReason',current.lossReason,'list="loss-reasons" maxlength="500" '+(chosen==='lost'?'required':'')),true)}
       <datalist id="loss-reasons">${['Не подошла цена','Выбрали другого подрядчика','Мероприятие отменили','Заказчик не выходит на связь','Не подошли дата или формат'].map(v=>`<option value="${v}"></option>`).join('')}</datalist></div>`);
   }
@@ -469,7 +503,8 @@ function editor(kind,r=null,stage='lead'){
   }
   if(kind==='entries')fields.push(field('Вид платежа',select('paymentKind',{'':'Обычная операция',advance:'Предоплата по сделке'},current.paymentKind||'')));
   fields.push(field('Заметка',`<textarea name="note" rows="2" maxlength="2000">${esc(current.note)}</textarea>`,true));
-  showDialog(`${modalHead(title)}${user?'':'<p class="modal-intro">Демо-пространство. Изменения сохраняются в этом браузере.</p>'}<form id="record-form"><div class="fields">${fields.join('')}</div>${errorBox}<div class="modal-actions">${r?btn('delete-confirm',icon('trash',16)+' Удалить','delete-btn'):''}${btn('close','Отмена','subtle')}<button class="primary">${r?'Сохранить':'Создать'}</button></div></form>`);
+  showDialog(`${modalHead(title)}${user?'':'<p class="modal-intro">Демо-пространство. Изменения сохраняются в этом браузере.</p>'}<form id="record-form"><div class="fields">${fields.join('')}</div>${p?'<p class="stage-hint" role="status" hidden></p>':''}${errorBox}<div class="modal-actions">${r?btn('delete-confirm',icon('trash',16)+' Удалить','delete-btn'):''}${btn('close','Отмена','subtle')}<button class="primary">${r?'Сохранить':'Создать'}</button></div></form>`);
+  if(p)syncProjectRules($('#record-form'));
 }
 async function mutate(kind,record,body,remove=false){
   if(user){
@@ -487,6 +522,11 @@ async function mutate(kind,record,body,remove=false){
     body={...body};
     const advance=body.advance;delete body.advance;
     if(kind==='projects'&&!remove){
+      body.client=record?.client||'';
+      if(body.leadSource!=='agency'){body.agencyName='';body.agencyManager='';}
+      const rules=applicableRules(pipelineStages().find(s=>s.id===body.stage),body,record?.stage);
+      const missing=missingFields(rules,{...body,advance},record?advanceFor(record.id):0);
+      if(missing.length)throw new Error('Для перехода заполните: '+missing.map(k=>ruleFields[k]).join(', ')+'.');
       if(!Object.hasOwn(stageOptions(body.service||''),body.stage))throw new Error('Выберите этап для направления сделки.');
       if(body.stage==='lost'&&!body.lossReason?.trim())throw new Error('Укажите причину провала сделки.');
       if(body.stage!=='lost')body.lossReason='';
@@ -585,6 +625,8 @@ document.addEventListener('submit',async ev=>{
     if('amount' in data){data.cents=Math.round(Number(data.amount||0)*100);delete data.amount;}
     if(kind==='tasks'&&data.dueTime&&!data.date)throw new Error('Для времени выполнения укажите дату.');
     if(kind==='projects'){
+      const missing=syncProjectRules(form);
+      if(missing.length){form.elements[ruleInput[missing[0]]||missing[0]].focus();throw new Error(form.querySelector('.stage-hint').textContent);}
       const cents=Math.round(Number(data.advanceAmount||0)*100);
       if(cents){
         if(!data.advanceDate)throw new Error('Укажите дату получения предоплаты.');
@@ -624,7 +666,7 @@ document.addEventListener('click',async ev=>{
     if(action.startsWith('pipeline-')){
       const stages=collectStages(),row=b.closest('.pipeline-row'),pos=stages.findIndex(s=>s.id===row?.dataset.key);
       let focus;
-      if(action==='pipeline-add'){focus='s_'+randomKey();stages.push({id:focus,label:'',service:serviceFilter==='all'?'':serviceFilter});}
+      if(action==='pipeline-add'){focus='s_'+randomKey();stages.push({id:focus,label:'',required:[],service:serviceFilter==='all'?'':serviceFilter});}
       else if(action==='pipeline-remove'){if(pos>=0)stages.splice(pos,1);}
       else if(pos>=0){const target=pos+(action==='pipeline-up'?-1:1);if(target>=0&&target<stages.length){focus=stages[pos].id;[stages[pos],stages[target]]=[stages[target],stages[pos]];}}
       pipelineDraft.stages=stages;pipelineEditor(focus);return;
@@ -684,7 +726,13 @@ document.addEventListener('click',async ev=>{
   }catch(err){await errorResponse(err);}
 });
 document.addEventListener('input',ev=>{if(ev.target.id==='project-search'){query=ev.target.value;const amounts=stageTotals();$('.board').innerHTML=board(amounts);$('.stage-picker').innerHTML=stagePicker(amounts);}});
+document.addEventListener('input',ev=>{
+  if(ev.target.form?.querySelector('.stage-hint')&&ev.target.tagName!=='SELECT')syncProjectRules(ev.target.form);
+});
 document.addEventListener('change',ev=>{
+  if(ev.target.name==='stageRule'){
+    const details=ev.target.closest('details');details.querySelector('summary span').textContent=details.querySelectorAll(':checked').length;
+  }
   if(ev.target.name==='service'&&ev.target.form?.elements.stage){
     const selector=ev.target.form.elements.stage,options=stageOptions(ev.target.value);
     const stage=Object.hasOwn(options,selector.value)?selector.value:Object.keys(options)[0];
@@ -692,6 +740,7 @@ document.addEventListener('change',ev=>{
     selector.value=stage;syncLossField(ev.target.form);
   }
   if(ev.target.name==='stage'&&ev.target.form?.elements.lossReason)syncLossField(ev.target.form);
+  if(ev.target.form?.querySelector('.stage-hint'))syncProjectRules(ev.target.form);
   if(ev.target.name==='activeBoard'){switchBoard(ev.target.value).catch(err=>{render();errorResponse(err);});return;}
   if(ev.target.name==='taskProject'){taskProject=ev.target.value;render();$('[name=taskProject]').focus();}
   if(ev.target.name==='serviceFilter'){serviceFilter=ev.target.value;render();document.querySelector('[name=serviceFilter]').focus();}
@@ -729,8 +778,12 @@ document.addEventListener('drop',async ev=>{
   const lane=ev.target.closest('.lane');if(!lane)return;ev.preventDefault();lane.classList.remove('over');
   const project=state.projects.find(p=>p.id===ev.dataTransfer.getData('text/plain'));if(!project||project.stage===lane.dataset.stage)return;
   if(!Object.hasOwn(stageOptions(project.service||''),lane.dataset.stage)){notify('Этот этап относится к другому направлению');return;}
-  if(lane.dataset.stage==='lost'){
-    editor('projects',project);const form=$('#record-form');form.elements.stage.value='lost';syncLossField(form);form.elements.lossReason.focus();return;
+  const destination=pipelineStages().find(s=>s.id===lane.dataset.stage);
+  const missing=missingFields(applicableRules(destination,project,project.stage),project,advanceFor(project.id));
+  if(missing.length||destination.id==='lost'){
+    editor('projects',project);const form=$('#record-form');form.elements.stage.value=destination.id;
+    syncLossField(form);syncProjectRules(form);
+    form.elements[ruleInput[missing[0]]||missing[0]||'lossReason'].focus();return;
   }
   try{await mutate('projects',project,{...project,stage:lane.dataset.stage});render();notify('Этап проекта изменён');}catch(err){await errorResponse(err);}
 });

@@ -56,3 +56,13 @@
 .head-account [data-action=settings]{min-width:44px;min-height:44px}
 @media(max-width:620px){.header-user{max-width:18vw}.head-account{gap:4px}.lane-caption .stage-amount{font-size:13px}.stage-picker button{display:inline-flex}}
 @media(max-width:370px){.head-account .session-dot,.crumb .slash,.crumb>b{display:none}}
+.agency-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.agency-fields[hidden],.stage-hint[hidden]{display:none}
+.legacy-customer,.stage-hint{font-size:13px;line-height:1.45;color:#664b40}
+.stage-hint{margin:12px 0}.field.stage-required>span{font-weight:650}.field.stage-required>span::after{content:" *";color:#90362c}
+.stage-rules{grid-column:1/-1;font-size:13px}.stage-rules summary{cursor:pointer;padding:7px 0;color:#603f33}
+.stage-rules summary span{margin-left:4px;font-variant-numeric:tabular-nums}
+.stage-rules fieldset{margin:2px 0 0;padding:5px 0;border:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 9px}
+.stage-rules legend{font-size:12px;color:#664c3e}.pipeline-row .stage-rules label{grid-column:auto;display:flex;align-items:center;gap:6px;min-height:32px}
+.pipeline-row .stage-rules input{flex:0 0 auto;width:17px;height:17px;accent-color:#97483e}
+@media(max-width:440px){.agency-fields{grid-template-columns:1fr}.stage-rules fieldset{gap:4px}.pipeline-row .stage-rules label{min-height:40px}}
