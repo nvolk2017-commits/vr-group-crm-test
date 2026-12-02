@@ -1,4 +1,5 @@
 const paths={
+ settings:'<path d="m9.5 4 .7-2h3.6l.7 2 2 .9 2.1-.4 1.8 3.1-1.4 1.7.2 2.2 1.3 1.7-1.8 3.2-2.2-.4-1.9 1.1-.7 2.1h-3.7l-.7-2.1-2-1.1-2.1.4-1.8-3.2 1.3-1.7.1-2.2-1.3-1.7 1.8-3.1 2.1.4z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3"/>',
  tasks:'<path d="m3 7 2 2 4-5m3 3h9M3 16l2 2 4-5m3 3h9"/>',
  bell:'<path d="M5 16h14l-2-3V9a5 5 0 0 0-10 0v4zM10 19a2 2 0 0 0 4 0"/>',
  overview:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',

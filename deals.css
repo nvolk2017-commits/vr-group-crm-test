@@ -45,3 +45,14 @@
 .board-checks input {width:18px;height:18px;accent-color:#97483e}
 .new-account {margin:16px 0}.new-account dt {font-size:12px}.new-account dd {margin:2px 0 10px;font:500 15px var(--mono);user-select:all;overflow-wrap:anywhere}
 @media(max-width:620px){.board-bar>label{flex:1 0 100%}.board-bar select{flex:1;max-width:100%;width:0}.board-bar{padding:10px;gap:6px}.board-bar button{min-height:40px;padding-inline:9px}}
+.lane-caption{min-width:0;pointer-events:none}.stage-amount{display:block;font:500 12px/1.35 var(--mono);letter-spacing:0;font-variant-numeric:tabular-nums}
+.lane-caption .stage-amount{margin:4px 0 0 15px;color:#664b40}
+.stage-picker button{flex-direction:column;align-items:flex-start;text-align:left;gap:2px}.stage-picker .stage-amount{color:inherit;font-size:11px}
+.settings-section{padding:16px 0;border-top:1px solid #79594930}.settings-section h3{margin:0 0 10px;font-size:16px}
+.settings-section p,.task-time-hint,.workspace-values dt{font-size:13px;color:#654f43;line-height:1.45}
+.device-actions{display:flex;flex-wrap:wrap;gap:7px}.device-actions:not(:empty){margin-top:10px}
+#device-feedback:empty{display:none}.workspace-values dd{margin:3px 0 12px;overflow-wrap:anywhere}
+.desktop-crumb,.nav-title,.header-user{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.crumb{min-width:0}.header-user{max-width:18ch}
+.head-account [data-action=settings]{min-width:44px;min-height:44px}
+@media(max-width:620px){.header-user{max-width:18vw}.head-account{gap:4px}.lane-caption .stage-amount{font-size:13px}.stage-picker button{display:inline-flex}}
+@media(max-width:370px){.head-account .session-dot,.crumb .slash,.crumb>b{display:none}}

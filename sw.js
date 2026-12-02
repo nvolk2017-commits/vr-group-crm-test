@@ -5,7 +5,7 @@ self.addEventListener('push',event=>{
   const scope=self.registration.scope;
   event.waitUntil(self.registration.showNotification('VR GROUP · Задачи',{
     body:'У вас новое уведомление в CRM',
-    icon:new URL('assets/app-192.png',scope).href,tag:'vrgroup-task-inbox',
+    icon:new URL('assets/app-192.png',scope).href,tag:'vrgroup-task-inbox',renotify:true,
     data:{url:new URL('./?inbox=1#tasks',scope).href}
   }));
 });

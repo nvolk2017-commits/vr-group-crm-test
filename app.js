@@ -2,7 +2,7 @@ import {defaultStages,openDeal,isAdvance,stagesFor,normalizeDemo,validateStages}
 import {updateDock,clearDock} from './dock.js';
 import {fitGlassSurfaces} from './glass.js';
 import {services,categories,routes,dayKey,fromKey,offset,monthAt,formatDay,shortDay,rub,seed,taskStatuses,priorities,demoMembers} from './data.js';
-import {pushSupport,registerWorker,deviceEndpoint,setDevicePush,deviceEnabled,clearDeviceOwner} from './device.js';
+import {pushSupport,registerWorker,deviceEndpoint,setDevicePush,deviceEnabled,clearDeviceOwner,syncDevice} from './device.js';
 import {icon} from './icons.js';
 const $=q=>document.querySelector(q);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -19,6 +19,11 @@ let serverUnavailable=false, mobileStage='lead', serviceFilter='all';
 let taskScope=location.hash==='#tasks'&&new URLSearchParams(location.search).has('inbox')?'inbox':'all';
 let taskLayout='list', taskProject='';
 let demoBoard='main',boardChange=0,teamSnapshot=[];
+const defaultSettings={title:'Рабочее пространство',reminderTime:'09:00',revision:1};
+const demoSettingsKey='vrgroup.crm.demo.settings';
+function demoSettings(){
+  try{return JSON.parse(localStorage.getItem(demoSettingsKey))||defaultSettings;}catch{return defaultSettings;}
+}
 const demoBoardsKey='vrgroup.crm.demo.boards';
 function demoBoards(){
   try{const boards=JSON.parse(localStorage.getItem(demoBoardsKey));if(Array.isArray(boards)&&boards[0]?.id==='main')return boards;}catch{}
@@ -58,7 +63,7 @@ function demo(){
   const boards=demoBoards();if(!boards.some(b=>b.id===demoBoard))demoBoard='main';
   let saved;try{saved=JSON.parse(localStorage.getItem(demoStore()));}catch{}
   if(!saved||!['projects','events','entries'].every(k=>Array.isArray(saved[k])))saved=demoBoard==='main'?seed():{projects:[],events:[],entries:[],tasks:[]};
-  return normalizeDemo({...saved,tasks:saved.tasks||[],members:demoMembers,notices:[],userId:'demo-a',boards,boardId:demoBoard,isAdmin:true});
+  return normalizeDemo({...saved,tasks:saved.tasks||[],members:demoMembers,notices:[],userId:'demo-a',boards,boardId:demoBoard,settings:demoSettings(),isAdmin:true});
 }
 function boardBar(){
   const boards=state.boards||[];
@@ -107,9 +112,10 @@ function render(){
   const hour=new Date().getHours();
   const greeting=hour<5?'Доброй ночи':hour<12?'Доброе утро':hour<18?'Добрый день':'Добрый вечер';
   const pageHeading=screen==='overview'?`${greeting}, <span>${esc(user||'VR GROUP')}</span>`:heading;
-  document.title=titles[screen]+' · VR GROUP';
-  $('#app').innerHTML=`<aside>${logo()}<div class="nav-title">Рабочее пространство</div><nav aria-label="Основная навигация">${Object.keys(routes).map(navLink).join('')}</nav><div class="account"><span class="avatar">${user?esc(user.trim().slice(0,1).toUpperCase()):icon('user')}</span><div><b>${esc(user||'Гость')}</b><small>${user?'Сотрудник':'Демонстрация'}</small></div>${tool(user?'logout':'login',user?'logout':'login',user?'Выйти':'Войти')}</div></aside>
-  <div class="shell"><header><div class="crumb"><span class="mobile-brand">VR<span>·</span>GROUP</span><span class="desktop-crumb">Рабочее пространство</span><span class="slash">/</span><b>${routes[screen]}</b></div><div class="head-account">${user?`<span class="session-dot"></span>${esc(user)} ${tool('logout','logout','Выйти')}`:'<span class="demo-label">Демо</span>'+btn('login',(publishedDemo?'О стенде':icon('login',16)+' Войти'),'login-btn')}</div></header>
+  const workspace=esc(state.settings.title);
+  document.title=titles[screen]+' · '+(state.settings.title===defaultSettings.title?'VR GROUP':state.settings.title);
+  $('#app').innerHTML=`<aside>${logo()}<div class="nav-title">${workspace}</div><nav aria-label="Основная навигация">${Object.keys(routes).map(navLink).join('')}</nav><div class="account"><span class="avatar">${user?esc(user.trim().slice(0,1).toUpperCase()):icon('user')}</span><div><b>${esc(user||'Гость')}</b><small>${user?'Сотрудник':'Демонстрация'}</small></div>${tool(user?'logout':'login',user?'logout':'login',user?'Выйти':'Войти')}</div></aside>
+  <div class="shell"><header><div class="crumb"><span class="mobile-brand">VR<span>·</span>GROUP</span><span class="desktop-crumb">${workspace}</span><span class="slash">/</span><b>${routes[screen]}</b></div><div class="head-account">${tool('settings','settings','Настройки')}${user?`<span class="session-dot"></span><span class="header-user">${esc(user)}</span> ${tool('logout','logout','Выйти')}`:'<span class="demo-label">Демо</span>'+btn('login',(publishedDemo?'О стенде':icon('login',16)+' Войти'),'login-btn')}</div></header>
   <main id="content" tabindex="-1">${serverUnavailable?'<p role="alert" class="notice">Сервер недоступен. Открыта локальная демонстрация.</p>':''}<div class="page-title"><div><p class="dateline">${cap(formatDay(today,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(' г.',''))}</p><h1>${pageHeading}</h1></div><div class="page-actions">${screen==='overview'?'<a class="calendar-shortcut" href="#calendar">'+icon('calendar',15)+'Календарь</a>':''}${btn('new',icon('plus')+action,'primary',`data-kind="${kind}"`)}</div></div>
   ${boardBar()}<div id="view">${({overview:dashboard,projects:projects,tasks:taskTracker,calendar:calendar,finance:finance})[screen]()}</div></main></div>`;
   updateDock(Object.keys(routes).map(navLink).join(''),screen,state.notices?.some(n=>!n.seen));
@@ -146,7 +152,7 @@ function week(){
   const days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const events=sortedEvents(weekDay).map(r=>({kind:'events',r,time:r.time}));
   const deals=state.projects.filter(r=>r.date===weekDay&&openDeal(r)).map(r=>({kind:'projects',r,time:r.start||r.arrival||''}));
-  const taskItems=tasksDue(weekDay).map(r=>({kind:'tasks',r,time:''}));
+  const taskItems=tasksDue(weekDay).map(r=>({kind:'tasks',r,time:r.dueTime||''}));
   const schedule=[...events,...deals,...taskItems].sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
   const next=state.projects.filter(r=>openDeal(r)&&r.date>weekDay).sort(projectSort)[0];
   return `<section class="planner glass-pane"><div class="planner-head">
@@ -208,21 +214,27 @@ function taskRow(task){
   const member=state.members.find(m=>m.id===task.assigneeId);
   const project=state.projects.find(p=>p.id===task.projectId);
   const done=task.status==='done';
-  const overdue=!done&&task.date&&task.date<dayKey(new Date());
+  const overdue=!done&&task.date&&(task.dueTime?Date.parse(task.date+'T'+task.dueTime+':00+03:00')<=Date.now():task.date<dayKey(new Date()));
   const attrs=recordAttrs('tasks',task);
   return `<article class="task-row ${done?'is-done':''}">
     ${btn('task-toggle',icon('check',15),'task-check',attrs+` aria-label="${done?'Возобновить':'Завершить'}: ${esc(task.title)}" aria-pressed="${done}"`)}
     ${btn('edit',`<strong>${esc(task.title)}</strong>${project?`<small>${esc(project.title)}</small>`:''}<small class="task-creator">Поставил: ${esc(creatorName(task))}</small>`,'task-name',attrs)}
     <span class="task-member"><i aria-hidden="true">${member?esc(member.name[0]):'—'}</i>${esc(member?.name||'Без исполнителя')}</span>
-    <span class="task-date ${overdue?'overdue':''}">${overdue?'Просрочено · ':''}${task.date?esc(dateLabel(task.date)):'Без срока'}</span>
+    <span class="task-date ${overdue?'overdue':''}">${overdue?'Просрочено · ':''}${task.date?esc(dateLabel(task.date)+(task.dueTime?' · '+task.dueTime:'')):'Без срока'}</span>
     <span class="task-priority priority-${task.priority}">${priorities[task.priority]}</span></article>`;
+}
+function deviceControls(){
+  if(!user)return '<p>Уведомления можно включить после входа в рабочую CRM.</p>';
+  const enabled=deviceEnabled(state.userId),hint=pushSupport();
+  const status=hint||(enabled?'Уведомления включены.':state.pushKey?'Уведомления выключены.':'Сервис уведомлений временно недоступен.');
+  const control=enabled?btn('test-push','Проверить push','subtle')+btn('device-push','Отключить на устройстве','subtle','data-enable="false"'):
+    (!hint&&state.pushKey?btn('device-push','Включить на устройстве','primary','data-enable="true"'):'');
+  return `<p>${esc(status)}</p><div class="device-actions">${control}</div>`;
 }
 function inboxView(){
   if(!user)return empty('Входящие сотрудников доступны в рабочей CRM');
   const notices=state.notices, unread=notices.filter(n=>!n.seen).length;
-  const enabled=deviceEnabled(state.userId),hint=pushSupport();
-  const control=(enabled?btn('test-push','Проверить push','subtle'):'')+(enabled||(!hint&&state.pushKey)?btn('device-push',enabled?'Отключить на устройстве':'Включить на устройстве','subtle',`data-enable="${!enabled}"`):'');
-  return `<div class="task-alert-settings"><div><strong>Уведомления на этом устройстве</strong><p>${esc(hint||(enabled?'Подключены':'Назначения, изменения срока и напоминания в день выполнения.'))}</p></div>${control}</div>
+  return `<div class="task-alert-settings"><div><strong>Уведомления на этом устройстве</strong>${deviceControls()}</div></div>
     <section class="task-inbox"><div class="section-head"><h2>Входящие</h2>${unread?btn('notices-read','Прочитать все','subtle'):''}</div>
     ${notices.map(n=>{
       const task=state.tasks.find(t=>t.id===n.taskId);
@@ -249,7 +261,7 @@ function taskTracker(){
   return `<div class="tasks-surface glass-pane">${nav}${controls}${columns}<div class="task-groups view-${taskLayout}">${groups}</div></div>`;
 }
 function tasksDue(day){
-  return state.tasks.filter(t=>t.date===day&&t.status!=='done');
+  return state.tasks.filter(t=>t.date===day&&t.status!=='done').sort((a,b)=>(a.dueTime||'99').localeCompare(b.dueTime||'99'));
 }
 function paidFor(projectId){
   return state.entries.filter(r=>r.direction==='in'&&r.projectId===projectId).reduce((sum,r)=>sum+r.cents,0);
@@ -258,36 +270,47 @@ function scheduleLine(p){
   return [['Приезд',p.arrival],['Начало',p.start],['Конец',p.end]].filter(([,v])=>v).map(([k,v])=>k+' '+esc(v)).join(' · ');
 }
 function advanceFor(id){return state.entries.filter(e=>e.projectId===id&&isAdvance(e)).reduce((sum,e)=>sum+e.cents,0);}
+function cardValue(value){
+  const text=(value||'').trim();
+  return /^(?:не указан[оаы]?|[-—])$/i.test(text)?'':text;
+}
 function dealCard(p){
-  const phone=(p.phone||'').trim(), dial=phone.replace(/[^\d+]/g,'');
-  const customer=p.person||p.client||'Не указано';
-  const details=[['Заказчик',esc(customer)],['Телефон',dial&&/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone||'Не указан')],
-    ['Адрес',esc(p.venueAddress||'Не указан')],['Приезд',esc(p.arrival||'Не указано')],['Начало',esc(p.start||'Не указано')]];
+  const phone=cardValue(p.phone),dial=phone.replace(/[^\d+]/g,'');
+  const client=cardValue(p.client),customer=cardValue(p.person)||client;
+  const meta=[client!==customer?client:'',p.service&&services[p.service],p.date&&shortDay(p.date)].filter(Boolean).join(' · ');
+  const details=[['Заказчик',esc(customer)],['Телефон',/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone)],
+    ['Адрес',esc(cardValue(p.venueAddress))],['Приезд',esc(cardValue(p.arrival))],['Начало',esc(cardValue(p.start))]].filter(([,value])=>value);
   return `<article class="deal sales-card" draggable="true" data-action="edit" ${recordAttrs('projects',p)}>
-    <small>${esc([p.client&&p.client!==customer?p.client:'',services[p.service],p.date?shortDay(p.date):'Без даты'].filter(Boolean).join(' · '))}</small>
+    ${meta?`<small>${esc(meta)}</small>`:''}
     ${btn('edit',`<strong>${esc(p.title)}</strong>`,'deal-open',recordAttrs('projects',p))}
     ${p.tentative?'<small>Под вопросом</small>':''}
-    <dl class="deal-contacts">${details.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    ${details.length?`<dl class="deal-contacts">${details.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`:''}
     <b>${rub(p.cents)}</b><small class="paid">Предоплата ${rub(advanceFor(p.id))}</small><small>Остаток ${rub(p.cents-paidFor(p.id))}</small>
     ${p.owner?`<small>Ответственный: ${esc(p.owner)}</small>`:''}
     ${p.stage==='lost'?`<small class="deal-loss">Причина: ${esc(p.lossReason)}</small>`:''}</article>`;
 }
 function filteredDeals(){return state.projects.filter(p=>serviceFilter==='all'||(p.service||'')===serviceFilter);}
-function board(){
+function stageTotals(){
+  const amounts=new Map();
+  for(const p of state.projects)amounts.set(p.stage,(amounts.get(p.stage)||0)+(p.cents||0));
+  return amounts;
+}
+const stageAmount=(amounts,id)=>`<small class="stage-amount" title="Стоимость всех сделок этапа">${rub(amounts.get(id)||0)}</small>`;
+function board(amounts){
   const hits=filteredDeals().filter(p=>[p.title,p.client,p.owner,p.contact,p.person,p.phone].join(' ').toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')));
   const stages=stagesFor(pipelineStages(),serviceFilter);
   if(!stages.some(s=>s.id===mobileStage))mobileStage=stages[0].id;
   return stages.map(({id:stage,label})=>{
     const cards=hits.filter(p=>p.stage===stage).sort(projectSort);
-    return `<section class="lane ${stage===mobileStage||query?'mobile-visible':''}" data-stage="${stage}"><div class="lane-head"><h2><i class="stage-dot ${stage}"></i>${esc(label)}</h2><span>${cards.length}</span>${tool('new','plus','Добавить проект в этап '+label,`data-kind="projects" data-stage="${stage}"`)}</div>
+    return `<section class="lane ${stage===mobileStage||query?'mobile-visible':''}" data-stage="${stage}"><div class="lane-head"><div class="lane-caption"><h2><i class="stage-dot ${stage}"></i>${esc(label)}</h2>${stageAmount(amounts,stage)}</div><span>${cards.length}</span>${tool('new','plus','Добавить проект в этап '+label,`data-kind="projects" data-stage="${stage}"`)}</div>
     ${cards.map(dealCard).join('')||empty(query?'Нет совпадений':'Нет сделок')}</section>`;
   }).join('');
 }
-function stagePicker(){
+function stagePicker(amounts){
   if(query)return '';
-  return stagesFor(pipelineStages(),serviceFilter).map(({id:k,label})=>btn('select-stage',esc(label)+' <b>'+filteredDeals().filter(p=>p.stage===k).length+'</b>','',`data-stage="${k}" aria-pressed="${mobileStage===k}"`)).join('');
+  return stagesFor(pipelineStages(),serviceFilter).map(({id:k,label})=>btn('select-stage','<span>'+esc(label)+' <b>'+filteredDeals().filter(p=>p.stage===k).length+'</b></span>'+stageAmount(amounts,k),'',`data-stage="${k}" aria-pressed="${mobileStage===k}"`)).join('');
 }
-function projects(){const lanes=board();return `<div class="board-tools"><label class="search">${icon('search')}<input id="project-search" type="search" value="${esc(query)}" placeholder="Поиск по проектам и клиентам" aria-label="Поиск по проектам и клиентам"></label><label class="service-filter">Направление ${select('serviceFilter',{all:'Все направления',...services},serviceFilter)}</label></div><div class="stage-picker" role="group" aria-label="Этап проекта">${stagePicker()}</div><div class="board sales-board">${lanes}</div>`;}
+function projects(){const amounts=stageTotals(),lanes=board(amounts);return `<div class="board-tools"><label class="search">${icon('search')}<input id="project-search" type="search" value="${esc(query)}" placeholder="Поиск по проектам и клиентам" aria-label="Поиск по проектам и клиентам"></label><label class="service-filter">Направление ${select('serviceFilter',{all:'Все направления',...services},serviceFilter)}</label></div><div class="stage-picker" role="group" aria-label="Этап проекта">${stagePicker(amounts)}</div><div class="board sales-board">${lanes}</div>`;}
 function calendar(){
   const date=fromKey(calendarDay), first=monthAt(date,0), start=offset(first,-((first.getDay()+6)%7));
   const days=Math.ceil((((first.getDay()+6)%7)+new Date(date.getFullYear(),date.getMonth()+1,0).getDate())/7)*7;
@@ -295,7 +318,7 @@ function calendar(){
   return `<div class="calendar-layout"><section class="panel month"><div class="section-head"><h2>${monthName(date)}</h2><div class="controls">${btn('today','Сегодня','subtle')}${tool('month-prev','left','Предыдущий месяц')}${tool('month-next','right','Следующий месяц')}</div></div><div class="month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="weekday">${d}</span>`).join('')}${Array.from({length:days},(_,i)=>{
     const d=offset(start,i),s=dayKey(d),ev=sortedEvents(s), tasks=tasksDue(s), due=state.projects.filter(r=>r.date===s&&openDeal(r));
     return btn('calendar-day',`<b>${d.getDate()}</b><span class="day-markers">${ev.length?'<i></i>':''}${(due.length||tasks.length)?'<i class="due"></i>':''}</span><small>${esc(ev[0]?.title||due[0]?.title||tasks[0]?.title||'')}</small>`,'day '+(d.getMonth()!==date.getMonth()?'outside ':'')+(s===today?'is-today ':'')+(s===calendarDay?'selected':''),`data-day="${s}" aria-pressed="${s===calendarDay}" aria-label="${dateLabel(s)}, событий ${ev.length}, сделок ${due.length}, задач ${tasks.length}"`);
-  }).join('')}</div><div class="legend"><span><i class="in"></i>Событие</span><span><i class="due"></i>Срок сделки или задачи</span></div></section><section class="panel agenda"><div class="section-head"><h2>${dateLabel(calendarDay)}</h2>${tool('new','plus','Добавить событие','data-kind="events"')}</div>${eventRows(calendarDay)}${tasksDue(calendarDay).length?'<h3>Задачи на эту дату</h3>'+tasksDue(calendarDay).map(t=>btn('edit',esc(t.title),'agenda-task',recordAttrs('tasks',t))).join(''):''}${deadlines.length?'<h3>Сделки на эту дату</h3>'+deadlines.map(r=>btn('edit',`<div><strong>${esc(r.title)}</strong><small>${[esc(r.client),scheduleLine(r)].filter(Boolean).join(' · ')}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join(''):''}</section></div>`;
+  }).join('')}</div><div class="legend"><span><i class="in"></i>Событие</span><span><i class="due"></i>Срок сделки или задачи</span></div></section><section class="panel agenda"><div class="section-head"><h2>${dateLabel(calendarDay)}</h2>${tool('new','plus','Добавить событие','data-kind="events"')}</div>${eventRows(calendarDay)}${tasksDue(calendarDay).length?'<h3>Задачи на эту дату</h3>'+tasksDue(calendarDay).map(t=>btn('edit',esc((t.dueTime?t.dueTime+' · ':'')+t.title),'agenda-task',recordAttrs('tasks',t))).join(''):''}${deadlines.length?'<h3>Сделки на эту дату</h3>'+deadlines.map(r=>btn('edit',`<div><strong>${esc(r.title)}</strong><small>${[esc(r.client),scheduleLine(r)].filter(Boolean).join(' · ')}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join(''):''}</section></div>`;
 }
 function finance(){
   const items=monthEntries(financeMonth), rows=items.filter(r=>direction==='all'||r.direction===direction).sort((a,b)=>b.date.localeCompare(a.date));
@@ -334,6 +357,31 @@ function syncLossField(form){
   const isLost=form.elements.stage.value==='lost';
   form.querySelector('.loss-field').hidden=!isLost;
   form.elements.lossReason.required=isLost;
+}
+async function openSettings(){
+  const config=state.settings;
+  const checkDevice=user&&!pushSupport()&&(state.pushKey||deviceEnabled(state.userId));
+  const general=state.isAdmin?`<form id="settings-form" data-revision="${config.revision}">
+    <div class="fields">${field('Название рабочего пространства',input('title',config.title,'required maxlength="60"'),true)}
+    ${field('Напоминание для задач без времени (МСК)',input('reminderTime',config.reminderTime,'type="time" required'),true)}</div>
+    ${user?'':'<p class="modal-intro">В демоверсии настройки сохраняются в этом браузере.</p>'}
+    <div class="modal-actions"><button class="primary">Сохранить настройки</button></div></form>`:
+    `<dl class="workspace-values"><dt>Рабочее пространство</dt><dd>${esc(config.title)}</dd>
+    <dt>Напоминание для задач без времени</dt><dd>${esc(config.reminderTime)} МСК</dd></dl>`;
+  showDialog(`${modalHead('Настройки')}<section class="settings-section"><h3>Уведомления на этом устройстве</h3>
+    <div id="settings-device" aria-live="polite">${checkDevice?'<p>Проверяем подключение…</p>':deviceControls()}</div>
+    <p id="device-feedback" role="status"></p></section><section class="settings-section"><h3>Общие настройки</h3>${general}</section>${errorBox}`);
+  const panel=$('#settings-device');
+  if(checkDevice){
+    try{await syncDevice(state.userId,api);if(panel.isConnected)panel.innerHTML=deviceControls();}
+    catch(error){if(panel.isConnected){panel.innerHTML=deviceControls();$('#device-feedback').textContent=error.message;}}
+  }
+}
+function updatePushFeedback(message){
+  render();
+  if(dialog.open&&$('#settings-device')){
+    $('#settings-device').innerHTML=deviceControls();$('#device-feedback').textContent=message;
+  }else notify(message);
 }
 async function teamDialog(){
   const {members}=await api('team');teamSnapshot=members;
@@ -380,6 +428,8 @@ function editor(kind,r=null,stage='lead'){
       field('Название задачи',input('title',current.title,'required maxlength="120" autofocus'),true),
       field('Исполнитель',select('assigneeId',{'':'Без исполнителя',...members},current.assigneeId??state.userId)),
       field('Срок',input('date',current.date,'type="date" min="0001-01-01" max="9999-12-31"')),
+      field('Время выполнения (МСК)',input('dueTime',current.dueTime,'type="time"')),
+      '<p class="full task-time-hint">Если указать время, исполнитель получит напоминания за 3, 2 и 1 час до срока.</p>',
       field('Статус',select('status',taskStatuses,current.status||(Object.hasOwn(taskStatuses,stage)?stage:'todo'))),
       field('Приоритет',select('priority',priorities,current.priority||'normal')),
       field('Сделка',select('projectId',{'':'Без привязки',...deals},current.projectId??taskProject),true),
@@ -468,6 +518,16 @@ document.addEventListener('submit',async ev=>{
   ev.preventDefault();if(saving)return;
   const form=ev.target,data=Object.fromEntries(new FormData(form));busy(true);
   try{
+    if(form.id==='settings-form'){
+      const title=data.title.trim(),reminderTime=data.reminderTime,revision=Number(form.dataset.revision);
+      if(!title)throw new Error('Введите название рабочего пространства.');
+      if(user){state.settings=await api('settings','PUT',{title,reminderTime,revision});}
+      else{
+        const saved=demoSettings();if(saved.revision!==revision)throw new Error('Настройки изменились. Откройте их заново.');
+        state.settings={title,reminderTime,revision:revision+1};localStorage.setItem(demoSettingsKey,JSON.stringify(state.settings));
+      }
+      dialog.close();render();notify('Настройки сохранены');return;
+    }
     if(form.id==='board-form'){
       const title=data.title.trim();if(!title)throw new Error('Введите название канбана.');
       let board;
@@ -523,6 +583,7 @@ document.addEventListener('submit',async ev=>{
     for(const k of Object.keys(data))data[k]=data[k].trim();
     if(!data.title||('category' in data&&!data.category))throw new Error('Заполните название и обязательные поля.');
     if('amount' in data){data.cents=Math.round(Number(data.amount||0)*100);delete data.amount;}
+    if(kind==='tasks'&&data.dueTime&&!data.date)throw new Error('Для времени выполнения укажите дату.');
     if(kind==='projects'){
       const cents=Math.round(Number(data.advanceAmount||0)*100);
       if(cents){
@@ -551,6 +612,7 @@ document.addEventListener('click',async ev=>{
   const {action,kind,id,stage,day,month}=b.dataset;
   try{
     if(action==='close'){dialog.close();return;}
+    if(action==='settings'){await openSettings();return;}
     if(action==='board-new'){
       showDialog(`${modalHead('Новый канбан')}<form id="board-form">${field('Название канбана',input('title','','required maxlength="60" autofocus'),true)}${errorBox}<div class="modal-actions">${btn('close','Отмена','subtle')}<button class="primary">Создать канбан</button></div></form>`);return;
     }
@@ -582,13 +644,13 @@ document.addEventListener('click',async ev=>{
       finally{busy(false);}return;
     }
     if(action==='device-push'){
-      busy(true);b.disabled=true;try{await setDevicePush(b.dataset.enable==='true',state,api);render();}
+      busy(true);b.disabled=true;try{const enable=b.dataset.enable==='true';await setDevicePush(enable,state,api);updatePushFeedback(enable?'Уведомления включены':'Уведомления отключены');}
       finally{busy(false);b.disabled=false;}return;
     }
     if(action==='test-push'){
       const endpoint=await deviceEndpoint();
       if(!endpoint){clearDeviceOwner();render();throw new Error('Включите уведомления на устройстве заново.');}
-      await api('push/test','POST',{endpoint});await refreshLive();notify('Проверочное уведомление поставлено в очередь');return;
+      await api('push/test','POST',{endpoint});await refreshLive();updatePushFeedback('Проверочное уведомление отправлено в очередь доставки');return;
     }
     if(action==='notice-open'||action==='notices-read'){
       const single=action==='notice-open';
@@ -621,7 +683,7 @@ document.addEventListener('click',async ev=>{
     focusTarget?.focus({preventScroll:true});
   }catch(err){await errorResponse(err);}
 });
-document.addEventListener('input',ev=>{if(ev.target.id==='project-search'){query=ev.target.value;$('.board').innerHTML=board();$('.stage-picker').innerHTML=stagePicker();}});
+document.addEventListener('input',ev=>{if(ev.target.id==='project-search'){query=ev.target.value;const amounts=stageTotals();$('.board').innerHTML=board(amounts);$('.stage-picker').innerHTML=stagePicker(amounts);}});
 document.addEventListener('change',ev=>{
   if(ev.target.name==='service'&&ev.target.form?.elements.stage){
     const selector=ev.target.form.elements.stage,options=stageOptions(ev.target.value);
@@ -645,7 +707,7 @@ function scrollDuringDrag(){
   if(draggedBoard.scrollLeft!==left)scrollFrame=requestAnimationFrame(scrollDuringDrag);
 }
 function endBoardDrag(){draggedBoard=null;scrollSpeed=0;cancelAnimationFrame(scrollFrame);scrollFrame=0;}
-document.addEventListener('dragstart',ev=>{const card=ev.target.closest('.deal');if(card){ev.dataTransfer.setData('text/plain',card.dataset.id);draggedBoard=card.closest('.sales-board');}});
+document.addEventListener('dragstart',ev=>{const card=ev.target.closest('.deal');if(card){ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',card.dataset.id);draggedBoard=card.closest('.sales-board');}});
 document.addEventListener('dragover',ev=>{
   if(!draggedBoard)return;
   const rect=draggedBoard.getBoundingClientRect();
@@ -653,7 +715,13 @@ document.addEventListener('dragover',ev=>{
   scrollSpeed=within&&ev.clientX>rect.right-48?12:within&&ev.clientX<rect.left+48?-12:0;
   if(scrollSpeed&&!scrollFrame)scrollFrame=requestAnimationFrame(scrollDuringDrag);
 });
-document.addEventListener('dragover',ev=>{const lane=ev.target.closest('.lane');if(lane){ev.preventDefault();lane.classList.add('over');}});
+function acceptDealDrag(ev){
+  const lane=ev.target.closest('.lane');
+  if(!draggedBoard||!lane||!draggedBoard.contains(lane))return;
+  ev.preventDefault();ev.dataTransfer.dropEffect='move';lane.classList.add('over');
+}
+document.addEventListener('dragenter',acceptDealDrag);
+document.addEventListener('dragover',acceptDealDrag);
 document.addEventListener('dragleave',ev=>{const lane=ev.target.closest('.lane');if(lane&&!lane.contains(ev.relatedTarget))lane.classList.remove('over');});
 document.addEventListener('dragend',()=>{endBoardDrag();document.querySelectorAll('.over').forEach(l=>l.classList.remove('over'));});
 document.addEventListener('drop',async ev=>{
@@ -669,7 +737,7 @@ document.addEventListener('drop',async ev=>{
 window.addEventListener('hashchange',()=>{if(state){render();window.scrollTo(0,0);$('#content').focus({preventScroll:true});}});
 window.addEventListener('focus',refreshLive);
 setInterval(()=>{if(!document.hidden&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))refreshLive();},20000);
-window.addEventListener('storage',ev=>{if(!user&&!dialog.open&&(ev.key===demoStore()||ev.key===demoBoardsKey)){state=demo();render();}});
+window.addEventListener('storage',ev=>{if(!user&&!dialog.open&&(ev.key===demoStore()||ev.key===demoBoardsKey||ev.key===demoSettingsKey)){state=demo();render();}});
 async function start(){
   if(publishedDemo){state=demo();render();return;}
   try{
