@@ -1,7 +1,10 @@
 export const services = {'':'Без направления',vr:'Выездной VR',development:'Разработка',interactive:'Интерактивы'};
 export const stages = {lead:'Заявка', pending:'Под вопросом', offer:'Согласование', work:'В работе', done:'Завершён'};
 export const categories = {meeting:'Встреча', setup:'Монтаж', show:'Мероприятие', other:'Другое'};
-export const routes = {overview:'Дашборд', projects:'Канбан', calendar:'Календарь', finance:'Финансы'};
+export const routes = {overview:'Дашборд', projects:'Канбан', tasks:'Задачи', calendar:'Календарь', finance:'Финансы'};
+export const taskStatuses = {todo:'К выполнению', doing:'В работе', done:'Готово'};
+export const priorities = {high:'Высокий',normal:'Обычный',low:'Низкий'};
+export const demoMembers = [{id:'demo-a',name:'Анна'},{id:'demo-m',name:'Михаил'}];
 export const dayKey = d => [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
 export const fromKey = s => new Date(s+'T12:00:00');
 export function offset(date, n) { const result = new Date(date); result.setDate(result.getDate()+n); return result; }
@@ -35,5 +38,11 @@ export function seed() {
       entries.push({id:'f'+i+j,projectId:i===5&&j===0?'p0':'',title,category,direction,cents:Math.round(sum*100),date:dayKey(day),note:'',revision:1});
     });
   });
-  return {projects,events,entries};
+  const tasks=[
+    ['Согласовать схему площадки','todo','high','demo-a','p0',0],
+    ['Проверить комплект шлемов','doing','normal','demo-m','p0',1],
+    ['Передать сценарий заказчику','todo','normal','demo-a','p1',3],
+    ['Подтвердить состав команды','done','low','demo-m','p2',-1]
+  ].map(([title,status,priority,assigneeId,projectId,n],i)=>({id:'t'+i,title,status,priority,assigneeId,projectId,date:relative(n),note:'',creatorId:'demo-a',revision:1}));
+  return {projects,events,entries,tasks,members:demoMembers,notices:[],userId:'demo-a'};
 }
