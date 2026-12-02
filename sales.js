@@ -1,11 +1,11 @@
 export const leadSources={site:'Заявка с сайта',call:'Звонок',referral:'Совет',messenger:'Мессенджер',agency:'Ивент-агентство'};
-export const ruleFields={leadSource:'Откуда пришло',agencyName:'Название агентства',agencyManager:'Менеджер агентства',
+export const ruleFields={leadSource:'Откуда пришло',agencyName:'Название агентства',agencyManager:'Менеджер агентства',agencyChannel:'Ник или телефон менеджера',
   person:'Имя контакта',phone:'Телефон',contact:'Контакт',service:'Направление',venueAddress:'Адрес проведения',
   date:'Дата сделки',arrival:'Время приезда',start:'Время начала',end:'Время окончания',cents:'Бюджет',advance:'Предоплата',owner:'Ответственный',note:'Заметка'};
 const defaultRules=id=>id==='advance_paid'?['venueAddress','advance']:[];
 export function applicableRules(stage,project,previousStage){
   if(!stage||stage.id===previousStage)return [];
-  return stage.required.filter(k=>project.leadSource==='agency'||!['agencyName','agencyManager'].includes(k));
+  return stage.required.filter(k=>project.leadSource==='agency'||!['agencyName','agencyManager','agencyChannel'].includes(k));
 }
 export function missingFields(required,project,paidAdvance){
   return required.filter(k=>{

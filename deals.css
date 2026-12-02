@@ -66,3 +66,12 @@
 .stage-rules legend{font-size:12px;color:#664c3e}.pipeline-row .stage-rules label{grid-column:auto;display:flex;align-items:center;gap:6px;min-height:32px}
 .pipeline-row .stage-rules input{flex:0 0 auto;width:17px;height:17px;accent-color:#97483e}
 @media(max-width:440px){.agency-fields{grid-template-columns:1fr}.stage-rules fieldset{gap:4px}.pipeline-row .stage-rules label{min-height:40px}}
+
+.contact-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 16px}
+.contact-tabs button[aria-pressed=true]{background:var(--ink,#30251d);color:#fff}
+.contact-list{list-style:none;padding:0;margin:0}
+.contact-list li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:10px 0;border-bottom:1px solid rgba(75,50,35,.14);overflow-wrap:anywhere}
+.contact-list strong{flex:1 1 11rem}
+.contact-list span{min-width:0}
+.agency-group h3{margin:18px 0 3px;font-size:1.04rem;overflow-wrap:anywhere}
+.agency-group p{margin:4px 0}
