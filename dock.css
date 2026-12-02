@@ -1,0 +1,35 @@
+.dock-lens{display:none}
+@media(max-width:760px){
+  nav.bottom-nav.liquid-dock{
+    position:fixed;isolation:isolate;z-index:5;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+    inset:auto max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+    height:58px;padding:3px 4px;box-sizing:border-box;overflow:visible;border-radius:999px;
+    color:#fff9f3;background:linear-gradient(160deg,rgba(67,52,48,.71),rgba(34,26,26,.76));
+    -webkit-backdrop-filter:blur(5px) saturate(1.35);backdrop-filter:blur(5px) saturate(1.35);
+    border:1px solid rgba(255,244,232,.55);box-shadow:inset 0 1px 2px #fff3,inset 0 -1px 2px #281a1d66,0 6px 18px #24181e33;
+    touch-action:pan-y;-webkit-user-select:none;user-select:none
+  }
+  nav.liquid-dock>a,nav.liquid-dock>a[aria-current]{
+    z-index:1;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;
+    padding:0;gap:3px;min-width:0;min-height:44px;background:transparent;box-shadow:none;border:0;border-radius:999px;
+    color:#fff9f3;font-size:10px;font-weight:600;line-height:1.12;touch-action:pan-y;-webkit-tap-highlight-color:transparent
+  }
+  nav.liquid-dock>a[aria-current]{color:#ffbfaa}
+  nav.liquid-dock>a:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+  nav.liquid-dock .dock-lens{
+    display:block;position:absolute;z-index:0;pointer-events:none;left:0;top:50%;box-sizing:border-box;
+    width:var(--diameter);height:var(--height);transform:translate3d(var(--left),-50%,0);
+    border-radius:999px;background:rgba(255,235,219,.13);box-shadow:inset 0 1px 1px #fff6,inset 0 -1px 1px #fff2;
+    transition:transform 220ms cubic-bezier(.2,.8,.2,1),height 200ms,width 200ms
+  }
+  nav.liquid-dock.tracking .dock-lens{z-index:2;transition:none;box-shadow:0 3px 8px #20141d59}
+  .dock-lens canvas{display:none;width:100%;height:100%;border-radius:inherit}
+  .tracking .dock-lens canvas{display:block}
+  .tracking .dock-lens::after{content:'';position:absolute;inset:0;border-radius:inherit;border:1px solid #fffc;
+    box-shadow:inset 2px 2px 3px #fff9,inset -2px -2px 3px #eed2d7a8,inset -3px 1px 2px #a4d6ff80,inset 3px -1px 2px #ffae8b88}
+}
+@media(prefers-reduced-motion:reduce){nav.liquid-dock .dock-lens{transition:none}}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+  nav.bottom-nav.liquid-dock{background:#392e2d;-webkit-backdrop-filter:none;backdrop-filter:none}
+  nav.liquid-dock .dock-lens{background:#645048}
+}

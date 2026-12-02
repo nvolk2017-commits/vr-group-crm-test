@@ -1,5 +1,4 @@
 export const services = {'':'Без направления',vr:'Выездной VR',development:'Разработка',interactive:'Интерактивы'};
-export const stages = {lead:'Заявка', pending:'Под вопросом', offer:'Согласование', work:'В работе', done:'Завершён'};
 export const categories = {meeting:'Встреча', setup:'Монтаж', show:'Мероприятие', other:'Другое'};
 export const routes = {overview:'Дашборд', projects:'Канбан', tasks:'Задачи', calendar:'Календарь', finance:'Финансы'};
 export const taskStatuses = {todo:'К выполнению', doing:'В работе', done:'Готово'};

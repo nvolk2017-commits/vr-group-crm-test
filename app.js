@@ -1,5 +1,7 @@
+import {defaultStages,openDeal,isAdvance,stagesFor,normalizeDemo,validateStages} from './sales.js';
+import {updateDock,clearDock} from './dock.js';
 import {fitGlassSurfaces} from './glass.js';
-import {services,stages,categories,routes,dayKey,fromKey,offset,monthAt,formatDay,shortDay,rub,seed,taskStatuses,priorities,demoMembers} from './data.js';
+import {services,categories,routes,dayKey,fromKey,offset,monthAt,formatDay,shortDay,rub,seed,taskStatuses,priorities,demoMembers} from './data.js';
 import {pushSupport,registerWorker,deviceEndpoint,setDevicePush,deviceEnabled,clearDeviceOwner} from './device.js';
 import {icon} from './icons.js';
 const $=q=>document.querySelector(q);
@@ -16,16 +18,29 @@ let financeMonth=today.slice(0,7), direction='all', graphMonths=6, toastTimer, d
 let serverUnavailable=false, mobileStage='lead', serviceFilter='all';
 let taskScope=location.hash==='#tasks'&&new URLSearchParams(location.search).has('inbox')?'inbox':'all';
 let taskLayout='list', taskProject='';
+let demoBoard='main',boardChange=0,teamSnapshot=[];
+const demoBoardsKey='vrgroup.crm.demo.boards';
+function demoBoards(){
+  try{const boards=JSON.parse(localStorage.getItem(demoBoardsKey));if(Array.isArray(boards)&&boards[0]?.id==='main')return boards;}catch{}
+  return [{id:'main',title:'Основной канбан'}];
+}
+const demoStore=()=>demoBoard==='main'?demoKey:demoKey+'.'+demoBoard;
 const dialog=$('#dialog');
+let pipelineDraft=null;
+const randomKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const empty=(title,desc='')=>`<div class="empty"><strong>${title}</strong>${desc?`<p>${desc}</p>`:''}</div>`;
 const navLink=(key)=>{
   const unread=key==='tasks'&&state.notices?.some(n=>!n.seen);
   return `<a href="#${key}" ${screen===key?'aria-current="page"':''} ${unread?'aria-label="Задачи, есть новые уведомления"':''}>${icon(key)}<span>${routes[key]}</span>${unread?'<i class="nav-unread" aria-hidden="true"></i>':''}</a>`;
 };
-const logo=()=>'<div class="brand"><img src="./assets/mark.svg" alt="" width="44" height="38"><strong>VR<span>·</span>GROUP</strong></div>';
+const logo=()=>'<div class="brand"><img class="app-icon" src="./apple-touch-icon.png?v=3" alt="" width="38" height="38"><strong>VR<span>·</span>GROUP</strong></div>';
 const btn=(action,body,cls='',attrs='')=>`<button type="button" class="${cls}" data-action="${action}" ${attrs}>${body}</button>`;
 const tool=(action,symbol,label,attrs='')=>btn(action,icon(symbol),'tool',`aria-label="${esc(label)}" title="${esc(label)}" ${attrs}`);
-const badge=stage=>`<span class="badge ${stage}"><i></i>${stages[stage]}</span>`;
+const pipelineStages=()=>state.pipeline?.stages||defaultStages;
+const stageName=id=>pipelineStages().find(s=>s.id===id)?.label||'Этап не найден';
+const stageOptions=service=>Object.fromEntries(stagesFor(pipelineStages(),service).map(s=>[s.id,s.label]));
+const creatorName=t=>state.members.find(m=>m.id===t.creatorId)?.name||t.creatorName||'Не указан';
+const badge=stage=>`<span class="badge ${stage}"><i></i>${esc(stageName(stage))}</span>`;
 const recordAttrs=(kind,r)=>`data-kind="${kind}" data-id="${esc(r.id)}"`;
 const sortedEvents=date=>state.events.filter(r=>r.date===date).sort((a,b)=>a.time.localeCompare(b.time));
 const projectSort=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||a.title.localeCompare(b.title,'ru');
@@ -40,13 +55,45 @@ async function api(path,method='GET',body){
 function demo(){
   user='';
   if(protectedWorkspace)return {projects:[],events:[],entries:[]};
-  try{const saved=JSON.parse(localStorage.getItem(demoKey));if(saved&&['projects','events','entries'].every(k=>Array.isArray(saved[k])))return {...saved,tasks:saved.tasks||[],members:demoMembers,notices:[],userId:'demo-a'};}catch{}
-  return seed();
+  const boards=demoBoards();if(!boards.some(b=>b.id===demoBoard))demoBoard='main';
+  let saved;try{saved=JSON.parse(localStorage.getItem(demoStore()));}catch{}
+  if(!saved||!['projects','events','entries'].every(k=>Array.isArray(saved[k])))saved=demoBoard==='main'?seed():{projects:[],events:[],entries:[],tasks:[]};
+  return normalizeDemo({...saved,tasks:saved.tasks||[],members:demoMembers,notices:[],userId:'demo-a',boards,boardId:demoBoard,isAdmin:true});
+}
+function boardBar(){
+  const boards=state.boards||[];
+  if(screen!=='projects'&&boards.length<2)return '';
+  const choices=Object.fromEntries(boards.map(b=>[b.id,b.title]));
+  const admin=screen==='projects'&&state.isAdmin;
+  return `<section class="board-bar" aria-label="Выбор канбана"><label>Канбан ${select('activeBoard',choices,state.boardId)}</label>
+    ${admin?btn('board-new','+ Канбан','subtle')+btn('pipeline','Настроить этапы','subtle')+(user?btn('team','Сотрудники','subtle'):''):''}</section>`;
+}
+async function switchBoard(id){
+  if(!state.boards?.some(b=>b.id===id))return;
+  const request=++boardChange,currentUser=user;
+  if(user){
+    const content=$('#content');content.inert=true;
+    try{
+      const latest=await api('state/'+encodeURIComponent(id));
+      if(request!==boardChange||user!==currentUser)return;
+      state=latest;localStorage.setItem('vrgroup.crm.board.'+state.userId,id);
+    }catch(error){
+      if(request===boardChange&&user===currentUser)render();
+      throw error;
+    }finally{content.inert=false;}
+  }else{demoBoard=id;state=demo();}
+  query='';serviceFilter='all';taskProject='';mobileStage=state.projects.find(openDeal)?.stage||state.pipeline.stages[0].id;
+  render();
+}
+async function preferredBoard(latest){
+  const id=localStorage.getItem('vrgroup.crm.board.'+latest.userId);
+  return id&&id!==latest.boardId&&latest.boards?.some(b=>b.id===id)?await api('state/'+id):latest;
 }
 function render(){
   if(user)registerWorker();
   document.body.dataset.view=protectedWorkspace&&!user?'login':(Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview');
   if(protectedWorkspace&&!user){
+    clearDock();
     document.title='Вход · VR GROUP';
     $('#app').innerHTML=`<main id="content" class="workspace-gate">${logo()}<h1>Рабочая <em>CRM</em></h1><p>Проекты, календарь и финансы команды VR GROUP</p>${serverUnavailable?'<p role="alert">Сервер временно недоступен. Обновите страницу.</p>':btn('login','Войти','primary')}</main>`;
     fitGlassSurfaces();
@@ -64,13 +111,13 @@ function render(){
   $('#app').innerHTML=`<aside>${logo()}<div class="nav-title">Рабочее пространство</div><nav aria-label="Основная навигация">${Object.keys(routes).map(navLink).join('')}</nav><div class="account"><span class="avatar">${user?esc(user.trim().slice(0,1).toUpperCase()):icon('user')}</span><div><b>${esc(user||'Гость')}</b><small>${user?'Сотрудник':'Демонстрация'}</small></div>${tool(user?'logout':'login',user?'logout':'login',user?'Выйти':'Войти')}</div></aside>
   <div class="shell"><header><div class="crumb"><span class="mobile-brand">VR<span>·</span>GROUP</span><span class="desktop-crumb">Рабочее пространство</span><span class="slash">/</span><b>${routes[screen]}</b></div><div class="head-account">${user?`<span class="session-dot"></span>${esc(user)} ${tool('logout','logout','Выйти')}`:'<span class="demo-label">Демо</span>'+btn('login',(publishedDemo?'О стенде':icon('login',16)+' Войти'),'login-btn')}</div></header>
   <main id="content" tabindex="-1">${serverUnavailable?'<p role="alert" class="notice">Сервер недоступен. Открыта локальная демонстрация.</p>':''}<div class="page-title"><div><p class="dateline">${cap(formatDay(today,{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(' г.',''))}</p><h1>${pageHeading}</h1></div><div class="page-actions">${screen==='overview'?'<a class="calendar-shortcut" href="#calendar">'+icon('calendar',15)+'Календарь</a>':''}${btn('new',icon('plus')+action,'primary',`data-kind="${kind}"`)}</div></div>
-  <div id="view">${({overview:dashboard,projects:projects,tasks:taskTracker,calendar:calendar,finance:finance})[screen]()}</div></main></div>
-  <nav class="bottom-nav" aria-label="Навигация на телефоне">${Object.keys(routes).map(navLink).join('')}</nav>`;
+  ${boardBar()}<div id="view">${({overview:dashboard,projects:projects,tasks:taskTracker,calendar:calendar,finance:finance})[screen]()}</div></main></div>`;
+  updateDock(Object.keys(routes).map(navLink).join(''),screen,state.notices?.some(n=>!n.seen));
   fitGlassSurfaces();
 }
 function spotlight(){
-  const pool=state.projects.filter(p=>p.stage!=='done').sort(projectSort);
-  const p=pool.find(p=>p.stage==='work'&&p.date>=today)||pool.find(p=>p.stage==='work')||pool[0];
+  const pool=state.projects.filter(openDeal).sort(projectSort);
+  const p=pool.find(p=>['work','advance_paid'].includes(p.stage)&&p.date>=today)||pool.find(p=>['work','advance_paid'].includes(p.stage))||pool[0];
   const paid=p?paidFor(p.id):0;
   const percent=p?.cents?Math.round(paid/p.cents*100):null;
   const fill=Math.min(100,Math.max(0,percent||0));
@@ -78,7 +125,7 @@ function spotlight(){
   const firstWord=parts.shift();
   const title=esc(firstWord)+(parts.length?' <em>'+esc(parts.join(' '))+'</em>':'');
   const facts=p?[['Стоимость',p.cents],['Оплачено',paid],['Остаток',p.cents-paid]]:[];
-  const subtitle=p?[p.client,p.date?dateLabel(p.date):'',stages[p.stage]].filter(Boolean).map(esc).join(' · '):'Добавьте первую сделку команды';
+  const subtitle=p?[p.client,p.date?dateLabel(p.date):'',stageName(p.stage)].filter(Boolean).map(esc).join(' · '):'Добавьте первую сделку команды';
   return `<section class="pulse-card glass-pane"><div class="pulse-copy">
     <span class="pulse-label"><i></i>Сделка в фокусе</span><h2>${title}</h2><p>${subtitle}</p>
     <dl class="pulse-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${rub(value)}</dd></div>`).join('')}</dl>
@@ -98,25 +145,25 @@ function week(){
   const date=fromKey(weekDay), monday=offset(date,-((date.getDay()+6)%7));
   const days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   const events=sortedEvents(weekDay).map(r=>({kind:'events',r,time:r.time}));
-  const deals=state.projects.filter(r=>r.date===weekDay&&r.stage!=='done').map(r=>({kind:'projects',r,time:r.start||r.arrival||''}));
+  const deals=state.projects.filter(r=>r.date===weekDay&&openDeal(r)).map(r=>({kind:'projects',r,time:r.start||r.arrival||''}));
   const taskItems=tasksDue(weekDay).map(r=>({kind:'tasks',r,time:''}));
   const schedule=[...events,...deals,...taskItems].sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
-  const next=state.projects.filter(r=>r.stage!=='done'&&r.date>weekDay).sort(projectSort)[0];
+  const next=state.projects.filter(r=>openDeal(r)&&r.date>weekDay).sort(projectSort)[0];
   return `<section class="planner glass-pane"><div class="planner-head">
     <span class="planner-number">${String(date.getDate()).padStart(2,'0')}</span><div><h2>${cap(formatDay(weekDay,{weekday:'long'}))}</h2><small>${monthName(date)}</small></div>
     ${tool('project-day','calendar','Открыть выбранный день в календаре',`data-day="${weekDay}"`)}</div>
     <div class="planner-nav">${tool('week-prev','left','Предыдущая неделя')}<div class="planner-days">${days.map((label,i)=>{
-      const d=offset(monday,i),key=dayKey(d),hasItems=state.events.some(r=>r.date===key)||state.projects.some(r=>r.date===key&&r.stage!=='done')||tasksDue(key).length;
+      const d=offset(monday,i),key=dayKey(d),hasItems=state.events.some(r=>r.date===key)||state.projects.some(r=>r.date===key&&openDeal(r))||tasksDue(key).length;
       return btn('week-day',`<small>${label}</small><b>${d.getDate()}</b><i class="${hasItems?'has-items':''}"></i>`,'planner-day',`data-day="${key}" aria-label="${dateLabel(key)}" aria-pressed="${key===weekDay}"`);
     }).join('')}</div>${tool('week-next','right','Следующая неделя')}</div>
-    <div class="planner-list">${schedule.length?schedule.slice(0,2).map(({kind,r,time})=>btn('edit',`<time>${time||'День'}</time><span><b>${esc(r.title)}</b><small>${kind==='events'?categories[r.category]:kind==='tasks'?'Задача':stages[r.stage]}</small></span>`,'planner-row',recordAttrs(kind,r))).join(''):'<p class="planner-empty">На этот день записей нет</p>'}
+    <div class="planner-list">${schedule.length?schedule.slice(0,2).map(({kind,r,time})=>btn('edit',`<time>${time||'День'}</time><span><b>${esc(r.title)}</b><small>${kind==='events'?categories[r.category]:kind==='tasks'?'Задача':esc(stageName(r.stage))}</small></span>`,'planner-row',recordAttrs(kind,r))).join(''):'<p class="planner-empty">На этот день записей нет</p>'}
     ${!schedule.length&&next?btn('edit',`<time>${shortDay(next.date)}</time><span><small>Ближайшая сделка</small><b>${esc(next.title)}</b></span>`,'planner-row',recordAttrs('projects',next)):''}
     ${schedule.length>2?btn('project-day','Все записи ('+schedule.length+') '+icon('arrow',12),'planner-more',`data-day="${weekDay}"`):''}</div></section>`;
 }
 function stats(items,includeProjects=false){
   const t=totals(items),period=includeProjects?'За текущий месяц':monthName(fromKey(financeMonth+'-01'));
   const all=[['Доходы',rub(t.in),'down','income',period],['Расходы',rub(t.out),'up','expense',period],['Чистый поток',rub(t.in-t.out),'balance','net','Доходы минус расходы']];
-  if(includeProjects)all.push(['Активные проекты',state.projects.filter(p=>p.stage!=='done').length,'layers','active','Все незавершённые']);
+  if(includeProjects)all.push(['Активные проекты',state.projects.filter(openDeal).length,'layers','active','Все незавершённые']);
   return `<div class="stats ${includeProjects?'four':''}">${all.map(([label,value,symbol,color,sub])=>`<article class="panel stat"><div class="stat-head"><span class="stat-icon ${color}">${icon(symbol,16)}</span><span>${label}</span></div><strong>${value}</strong><small>${sub}</small></article>`).join('')}</div>`;
 }
 function chart(){
@@ -131,7 +178,7 @@ function chart(){
   <div class="legend"><span><i class="in"></i>Доходы</span><span><i class="out"></i>Расходы</span></div></section>`;
 }
 function projectList(){
-  const records=state.projects.filter(r=>r.stage!=='done').sort(projectSort).slice(0,4);
+  const records=state.projects.filter(openDeal).sort(projectSort).slice(0,4);
   return `<section class="panel project-list"><div class="section-head"><h2>Проекты студии</h2><a class="tool" aria-label="Открыть канбан" href="#projects">${icon('diagonal')}</a></div>${records.map(r=>btn('edit',`<span class="project-glyph">${icon(r.stage==='work'?'grid':'bag',18)}</span><div><strong>${esc(r.title)}</strong><small>${esc(r.client)||'Без клиента'}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join('')||empty('Пока нет активных проектов')}</section>`;
 }
 function sparkline(values){
@@ -142,8 +189,8 @@ function sparkline(values){
 }
 function overviewStats(){
   const months=Array.from({length:6},(_,i)=>totals(monthEntries(dayKey(monthAt(fromKey(today),i-5)).slice(0,7))));
-  const cash=months.at(-1), active=state.projects.filter(p=>p.stage!=='done');
-  const pending=active.filter(p=>p.stage==='pending').length;
+  const cash=months.at(-1), active=state.projects.filter(openDeal);
+  const pending=active.filter(p=>p.tentative).length;
   const metrics=[
     {label:'Активные сделки',value:active.length,detail:`Под вопросом · ${pending}`,symbol:'layers',link:'#projects'},
     {label:'Расходы',value:rub(cash.out),detail:'За текущий месяц',values:months.map(m=>m.out),symbol:'up',direction:'out'},
@@ -165,7 +212,7 @@ function taskRow(task){
   const attrs=recordAttrs('tasks',task);
   return `<article class="task-row ${done?'is-done':''}">
     ${btn('task-toggle',icon('check',15),'task-check',attrs+` aria-label="${done?'Возобновить':'Завершить'}: ${esc(task.title)}" aria-pressed="${done}"`)}
-    ${btn('edit',`<strong>${esc(task.title)}</strong>${project?`<small>${esc(project.title)}</small>`:''}`,'task-name',attrs)}
+    ${btn('edit',`<strong>${esc(task.title)}</strong>${project?`<small>${esc(project.title)}</small>`:''}<small class="task-creator">Поставил: ${esc(creatorName(task))}</small>`,'task-name',attrs)}
     <span class="task-member"><i aria-hidden="true">${member?esc(member.name[0]):'—'}</i>${esc(member?.name||'Без исполнителя')}</span>
     <span class="task-date ${overdue?'overdue':''}">${overdue?'Просрочено · ':''}${task.date?esc(dateLabel(task.date)):'Без срока'}</span>
     <span class="task-priority priority-${task.priority}">${priorities[task.priority]}</span></article>`;
@@ -180,7 +227,7 @@ function inboxView(){
     ${notices.map(n=>{
       const task=state.tasks.find(t=>t.id===n.taskId);
       const text=`<span><small>${esc(n.message)}</small><strong>${esc(n.title)}</strong></span><time>${esc(new Date(n.created*1000).toLocaleDateString('ru-RU',{day:'numeric',month:'short'}))}</time>`;
-      return task?btn('notice-open',text,'notice-row '+(n.seen?'':'unread'),recordAttrs('tasks',task)+` data-notice="${n.id}"`):`<div class="notice-row">${text}</div>`;
+      return task||n.boardId!==state.boardId?btn('notice-open',text,'notice-row '+(n.seen?'':'unread'),recordAttrs('tasks',task||{id:n.taskId})+` data-notice="${n.id}"`):`<div class="notice-row">${text}</div>`;
     }).join('')||empty('Уведомлений пока нет')}</section>`;
 }
 function taskTracker(){
@@ -210,25 +257,43 @@ function paidFor(projectId){
 function scheduleLine(p){
   return [['Приезд',p.arrival],['Начало',p.start],['Конец',p.end]].filter(([,v])=>v).map(([k,v])=>k+' '+esc(v)).join(' · ');
 }
+function advanceFor(id){return state.entries.filter(e=>e.projectId===id&&isAdvance(e)).reduce((sum,e)=>sum+e.cents,0);}
+function dealCard(p){
+  const phone=(p.phone||'').trim(), dial=phone.replace(/[^\d+]/g,'');
+  const customer=p.person||p.client||'Не указано';
+  const details=[['Заказчик',esc(customer)],['Телефон',dial&&/\d/.test(dial)?`<a href="tel:${esc(dial)}">${esc(phone)}</a>`:esc(phone||'Не указан')],
+    ['Приезд',esc(p.arrival||'Не указано')],['Начало',esc(p.start||'Не указано')]];
+  return `<article class="deal sales-card" draggable="true" data-id="${esc(p.id)}">
+    <small>${esc([p.client&&p.client!==customer?p.client:'',services[p.service],p.date?shortDay(p.date):'Без даты'].filter(Boolean).join(' · '))}</small>
+    ${btn('edit',`<strong>${esc(p.title)}</strong>`,'deal-open',recordAttrs('projects',p))}
+    ${p.tentative?'<small>Под вопросом</small>':''}
+    <dl class="deal-contacts">${details.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    <b>${rub(p.cents)}</b><small class="paid">Предоплата ${rub(advanceFor(p.id))}</small><small>Остаток ${rub(p.cents-paidFor(p.id))}</small>
+    ${p.owner?`<small>Ответственный: ${esc(p.owner)}</small>`:''}
+    ${p.stage==='lost'?`<small class="deal-loss">Причина: ${esc(p.lossReason)}</small>`:''}</article>`;
+}
+function filteredDeals(){return state.projects.filter(p=>serviceFilter==='all'||(p.service||'')===serviceFilter);}
 function board(){
-  const hits=state.projects.filter(p=>serviceFilter==='all'||(p.service||'')===serviceFilter).filter(p=>[p.title,p.client,p.owner,p.contact,p.person,p.phone].join(' ').toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')));
-  return Object.entries(stages).map(([stage,label])=>{
+  const hits=filteredDeals().filter(p=>[p.title,p.client,p.owner,p.contact,p.person,p.phone].join(' ').toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')));
+  const stages=stagesFor(pipelineStages(),serviceFilter);
+  if(!stages.some(s=>s.id===mobileStage))mobileStage=stages[0].id;
+  return stages.map(({id:stage,label})=>{
     const cards=hits.filter(p=>p.stage===stage).sort(projectSort);
-    return `<section class="lane ${stage===mobileStage||query?'mobile-visible':''}" data-stage="${stage}"><div class="lane-head"><h2><i class="stage-dot ${stage}"></i>${label}</h2><span>${cards.length}</span>${tool('new','plus','Добавить проект в этап '+label,`data-kind="projects" data-stage="${stage}"`)}</div>
-    ${cards.map(p=>btn('edit',`<small>${esc([p.client,services[p.service]].filter(Boolean).join(' · ')||'Без направления')}</small><strong>${esc(p.title)}</strong><b>${rub(p.cents)}</b>${paidFor(p.id)?`<small class="paid">Оплачено ${rub(paidFor(p.id))} · Остаток ${rub(p.cents-paidFor(p.id))}</small>`:''}<span class="card-foot"><span>${icon('calendar',14)} ${p.date?shortDay(p.date):'Без срока'}</span>${p.owner?`<span class="owner" title="${esc(p.owner)}">${esc(p.owner.slice(0,1))}</span>`:''}</span>`,'deal',recordAttrs('projects',p)+' draggable="true"')).join('')||empty(query?'Нет совпадений':'Нет проектов')}</section>`;
+    return `<section class="lane ${stage===mobileStage||query?'mobile-visible':''}" data-stage="${stage}"><div class="lane-head"><h2><i class="stage-dot ${stage}"></i>${esc(label)}</h2><span>${cards.length}</span>${tool('new','plus','Добавить проект в этап '+label,`data-kind="projects" data-stage="${stage}"`)}</div>
+    ${cards.map(dealCard).join('')||empty(query?'Нет совпадений':'Нет сделок')}</section>`;
   }).join('');
 }
 function stagePicker(){
   if(query)return '';
-  return Object.entries(stages).map(([k,label])=>btn('select-stage',esc(label)+' <b>'+state.projects.filter(p=>p.stage===k).length+'</b>','',`data-stage="${k}" aria-pressed="${mobileStage===k}"`)).join('');
+  return stagesFor(pipelineStages(),serviceFilter).map(({id:k,label})=>btn('select-stage',esc(label)+' <b>'+filteredDeals().filter(p=>p.stage===k).length+'</b>','',`data-stage="${k}" aria-pressed="${mobileStage===k}"`)).join('');
 }
-function projects(){return `<div class="board-tools"><label class="search">${icon('search')}<input id="project-search" type="search" value="${esc(query)}" placeholder="Поиск по проектам и клиентам" aria-label="Поиск по проектам и клиентам"></label><label class="service-filter">Направление ${select('serviceFilter',{all:'Все направления',...services},serviceFilter)}</label></div><div class="stage-picker" role="group" aria-label="Этап проекта">${stagePicker()}</div><div class="board">${board()}</div>`;}
+function projects(){const lanes=board();return `<div class="board-tools"><label class="search">${icon('search')}<input id="project-search" type="search" value="${esc(query)}" placeholder="Поиск по проектам и клиентам" aria-label="Поиск по проектам и клиентам"></label><label class="service-filter">Направление ${select('serviceFilter',{all:'Все направления',...services},serviceFilter)}</label></div><div class="stage-picker" role="group" aria-label="Этап проекта">${stagePicker()}</div><div class="board sales-board">${lanes}</div>`;}
 function calendar(){
   const date=fromKey(calendarDay), first=monthAt(date,0), start=offset(first,-((first.getDay()+6)%7));
   const days=Math.ceil((((first.getDay()+6)%7)+new Date(date.getFullYear(),date.getMonth()+1,0).getDate())/7)*7;
-  const deadlines=state.projects.filter(r=>r.date===calendarDay&&r.stage!=='done');
+  const deadlines=state.projects.filter(r=>r.date===calendarDay&&openDeal(r));
   return `<div class="calendar-layout"><section class="panel month"><div class="section-head"><h2>${monthName(date)}</h2><div class="controls">${btn('today','Сегодня','subtle')}${tool('month-prev','left','Предыдущий месяц')}${tool('month-next','right','Следующий месяц')}</div></div><div class="month-grid">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="weekday">${d}</span>`).join('')}${Array.from({length:days},(_,i)=>{
-    const d=offset(start,i),s=dayKey(d),ev=sortedEvents(s), tasks=tasksDue(s), due=state.projects.filter(r=>r.date===s&&r.stage!=='done');
+    const d=offset(start,i),s=dayKey(d),ev=sortedEvents(s), tasks=tasksDue(s), due=state.projects.filter(r=>r.date===s&&openDeal(r));
     return btn('calendar-day',`<b>${d.getDate()}</b><span class="day-markers">${ev.length?'<i></i>':''}${(due.length||tasks.length)?'<i class="due"></i>':''}</span><small>${esc(ev[0]?.title||due[0]?.title||tasks[0]?.title||'')}</small>`,'day '+(d.getMonth()!==date.getMonth()?'outside ':'')+(s===today?'is-today ':'')+(s===calendarDay?'selected':''),`data-day="${s}" aria-pressed="${s===calendarDay}" aria-label="${dateLabel(s)}, событий ${ev.length}, сделок ${due.length}, задач ${tasks.length}"`);
   }).join('')}</div><div class="legend"><span><i class="in"></i>Событие</span><span><i class="due"></i>Срок сделки или задачи</span></div></section><section class="panel agenda"><div class="section-head"><h2>${dateLabel(calendarDay)}</h2>${tool('new','plus','Добавить событие','data-kind="events"')}</div>${eventRows(calendarDay)}${tasksDue(calendarDay).length?'<h3>Задачи на эту дату</h3>'+tasksDue(calendarDay).map(t=>btn('edit',esc(t.title),'agenda-task',recordAttrs('tasks',t))).join(''):''}${deadlines.length?'<h3>Сделки на эту дату</h3>'+deadlines.map(r=>btn('edit',`<div><strong>${esc(r.title)}</strong><small>${[esc(r.client),scheduleLine(r)].filter(Boolean).join(' · ')}</small></div>${badge(r.stage)}`,'project-row',recordAttrs('projects',r))).join(''):''}</section></div>`;
 }
@@ -242,6 +307,53 @@ const select=(name,choices,val)=>`<select name="${name}">${Object.entries(choice
 const errorBox='<p id="form-error" role="alert" hidden></p>';
 function showDialog(html){dialog.innerHTML=html;if(!dialog.open)dialog.showModal();document.body.classList.add('modal-open');}
 function modalHead(title){return `<div class="modal-head"><h2 id="modal-title">${title}</h2>${tool('close','close','Закрыть')}</div>`;}
+function collectStages(){
+  return [...dialog.querySelectorAll('.pipeline-row')].map(row=>({
+    id:row.dataset.key,label:row.querySelector('input').value.trim(),service:row.querySelector('select')?.value||''
+  }));
+}
+function pipelineEditor(focusId){
+  const stages=pipelineDraft.stages,targets={'':'Все направления',...Object.fromEntries(Object.entries(services).filter(([k])=>k))};
+  const rows=stages.map((s,i)=>{
+    const fixed=s.id==='done'||s.id==='lost';
+    const used=state.projects.some(p=>p.stage===s.id);
+    return `<li class="pipeline-row" data-key="${esc(s.id)}">
+      <label>Название этапа<input value="${esc(s.label)}" maxlength="60" required></label>
+      ${fixed?`<small class="stage-outcome">${s.id==='done'?'Успешное закрытие':'Закрытие с причиной'}</small>`:
+        `<label>Направление ${select('scope',targets,s.service)}</label>`}
+      <div class="pipeline-buttons">
+      ${btn('pipeline-up','↑','subtle',`aria-label="Поднять этап" ${i===0?'disabled':''}`)}
+      ${btn('pipeline-down','↓','subtle',`aria-label="Опустить этап" ${i===stages.length-1?'disabled':''}`)}
+      ${!fixed?btn('pipeline-remove',icon('trash',15),'subtle',`aria-label="Удалить этап" ${used?'disabled title="Сначала перенесите сделки с этого этапа"':''}`):''}</div></li>`;
+  }).join('');
+  showDialog(`${modalHead('Этапы воронки')}<form id="pipeline-form"><ol class="pipeline-rows">${rows}</ol>
+    ${btn('pipeline-add','+ Добавить этап','subtle')}${errorBox}<div class="modal-actions">${btn('close','Отмена','subtle')}<button class="primary">Сохранить этапы</button></div></form>`);
+  if(focusId)dialog.querySelector(`[data-key="${focusId}"] input`)?.focus();
+}
+function syncLossField(form){
+  const isLost=form.elements.stage.value==='lost';
+  form.querySelector('.loss-field').hidden=!isLost;
+  form.elements.lossReason.required=isLost;
+}
+async function teamDialog(){
+  const {members}=await api('team');teamSnapshot=members;
+  const rows=members.map(m=>{
+    const boards=m.admin?'Все канбаны':state.boards.filter(b=>m.boards.includes(b.id)).map(b=>b.title).join(', ');
+    return `<li><div><strong>${esc(m.name)}</strong><small>${esc(m.login)} · ${esc(boards)}</small></div>
+      ${m.admin?'':btn('team-edit','Доступ','subtle',`data-id="${esc(m.id)}"`)}</li>`;
+  }).join('');
+  showDialog(`${modalHead('Сотрудники')}<ul class="team-list">${rows}</ul>${btn('team-add','Добавить сотрудника','primary')}`);
+}
+function employeeForm(member){
+  const fields=member?'':field('Имя сотрудника',input('name','','required maxlength="80" autofocus'),true)+
+    field('Логин',input('login','','required minlength="2" maxlength="100" autocapitalize="none" spellcheck="false" autocomplete="off"'),true)+
+    field('Временный пароль',input('password',randomKey().slice(0,20),'required minlength="12" maxlength="256" autocomplete="off"'),true);
+  const assigned=member?.boards||[state.boardId];
+  const checks=state.boards.map(b=>`<label><input type="checkbox" name="board" value="${esc(b.id)}" ${assigned.includes(b.id)?'checked':''}>${esc(b.title)}</label>`).join('');
+  showDialog(`${modalHead(member?'Доступ · '+esc(member.name):'Новый сотрудник')}<form id="employee-form" data-id="${member?.id||''}">
+    <div class="fields">${fields}</div><fieldset class="board-checks"><legend>Доступные канбаны</legend>${checks}</fieldset>
+    ${errorBox}<div class="modal-actions">${btn('team','Назад','subtle')}<button class="primary">${member?'Сохранить доступ':'Создать сотрудника'}</button></div></form>`);
+}
 function login(){
   dialogRecord=null;
   if(publishedDemo){
@@ -259,11 +371,12 @@ function firstLogin(login){
 }
 function editor(kind,r=null,stage='lead'){
   const current=r||{},p=kind==='projects',e=kind==='events';
-  dialogRecord={kind,record:r?{...r}:null,live:Boolean(user)};
+  dialogRecord={kind,record:r?{...r}:null,live:Boolean(user),advanceToken:randomKey()};
   if(kind==='tasks'){
     const members=Object.fromEntries(state.members.map(m=>[m.id,m.name]));
     const deals=Object.fromEntries(state.projects.map(d=>[d.id,d.title]));
     const fields=[
+      `<p class="full task-author">Постановщик <strong>${esc(r?creatorName(r):(user||creatorName({creatorId:state.userId})))}</strong></p>`,
       field('Название задачи',input('title',current.title,'required maxlength="120" autofocus'),true),
       field('Исполнитель',select('assigneeId',{'':'Без исполнителя',...members},current.assigneeId??state.userId)),
       field('Срок',input('date',current.date,'type="date" min="0001-01-01" max="9999-12-31"')),
@@ -278,10 +391,14 @@ function editor(kind,r=null,stage='lead'){
   const title=p?(r?'Карточка проекта':'Новый проект'):e?(r?'Событие':'Новое событие'):(r?'Операция':'Новая операция');
   const fields=[field(p?'Название проекта':'Название',input('title',current.title,'required maxlength="120" autofocus'),true)];
   if(p){
+    const service=current.service??(pipelineStages().find(s=>s.id===stage)?.service||(serviceFilter==='all'?'':serviceFilter));
+    const options=stageOptions(service), chosen=Object.hasOwn(options,current.stage||stage)?(current.stage||stage):Object.keys(options)[0];
     fields.push(field('Клиент',input('client',current.client,'maxlength="180"')),field('Контакт',input('contact',current.contact,'maxlength="180" placeholder="Например, Telegram или почта"')),
     field('Имя контакта',input('person',current.person,'maxlength="120"')),field('Телефон',input('phone',current.phone,'type="tel" maxlength="60"')),
-    field('Направление',select('service',services,current.service||'')),
-    field('Этап',select('stage',stages,current.stage||stage)),field('Ответственный',input('owner',current.owner,'maxlength="80"')));
+    field('Направление',select('service',services,service)),
+    field('Этап',select('stage',options,chosen)),field('Ответственный',input('owner',current.owner,'maxlength="80"')));
+    fields.push(`<div class="full loss-field" ${chosen==='lost'?'':'hidden'}>${field('Причина провала',input('lossReason',current.lossReason,'list="loss-reasons" maxlength="500" '+(chosen==='lost'?'required':'')),true)}
+      <datalist id="loss-reasons">${['Не подошла цена','Выбрали другого подрядчика','Мероприятие отменили','Заказчик не выходит на связь','Не подошли дата или формат'].map(v=>`<option value="${v}"></option>`).join('')}</datalist></div>`);
   }
   if(!p)fields.push(e?field('Тип события',select('category',categories,current.category||'meeting')):field('Тип операции',select('direction',{in:'Доход',out:'Расход'},current.direction||'in')));
   fields.push(field(p?'Дата сделки':e?'Дата':'Дата учёта',input('date',current.date??(e?calendarDay:p?'':(financeMonth===today.slice(0,7)?today:financeMonth+'-01')),`type="date" min="0001-01-01" max="9999-12-31" ${p?'':'required'}`)));
@@ -294,39 +411,101 @@ function editor(kind,r=null,stage='lead'){
   if(e)fields.push(field('Время',input('time',current.time||'10:00','type="time" required')));
   if(!p&&!e)fields.push(field('Категория',input('category',current.category,'required maxlength="80" list="cash-categories"')+'<datalist id="cash-categories">'+['Мероприятия','Разработка','Аренда','Оборудование','Команда','Транспорт','Прочее'].map(s=>`<option value="${s}">`).join('')+'</datalist>'));
   if(!e)fields.push(field(p?'Бюджет, ₽':'Сумма, ₽',input('amount',current.cents!=null?current.cents/100:'',`type="number" inputmode="decimal" step="0.01" min="${p?0:0.01}" max="9999999999.99" ${p?'':'required'}`)));
-  if(p&&r){const paid=paidFor(r.id);fields.push(`<div class="payment-summary full"><b>Оплачено ${rub(paid)}</b> · Остаток ${rub(r.cents-paid)}</div>`);}
+  if(p){
+    if(r)fields.push(`<div class="payment-summary full"><b>Предоплата ${rub(advanceFor(r.id))}</b> · Всего оплачено ${rub(paidFor(r.id))} · Остаток ${rub(r.cents-paidFor(r.id))}</div>`);
+    fields.push(field('Добавить предоплату, ₽',input('advanceAmount','','type="number" step="0.01" min="0" max="9999999999.99" inputmode="decimal" placeholder="0"')),
+      field('Дата предоплаты',input('advanceDate',dayKey(new Date()),'type="date" min="0001-01-01" max="9999-12-31"')));
+  }
+  if(kind==='entries')fields.push(field('Вид платежа',select('paymentKind',{'':'Обычная операция',advance:'Предоплата по сделке'},current.paymentKind||'')));
   fields.push(field('Заметка',`<textarea name="note" rows="2" maxlength="2000">${esc(current.note)}</textarea>`,true));
   showDialog(`${modalHead(title)}${user?'':'<p class="modal-intro">Демо-пространство. Изменения сохраняются в этом браузере.</p>'}<form id="record-form"><div class="fields">${fields.join('')}</div>${errorBox}<div class="modal-actions">${r?btn('delete-confirm',icon('trash',16)+' Удалить','delete-btn'):''}${btn('close','Отмена','subtle')}<button class="primary">${r?'Сохранить':'Создать'}</button></div></form>`);
 }
 async function mutate(kind,record,body,remove=false){
   if(user){
-    const path=kind+(record?'/'+record.id:'');
-    const result=await api(path,remove?'DELETE':record?'PUT':'POST',record?{...body,revision:record.revision}:body);
+    const path=kind+(record?'/'+record.id:''),board=state.boardId,actor=state.userId;
+    const result=await api(path,remove?'DELETE':record?'PUT':'POST',record?{...body,boardId:state.boardId,revision:record.revision}:{...body,boardId:state.boardId});
+    if(state.boardId!==board||state.userId!==actor)return;
+    if(result.advanceEntry){
+      const entry=result.advanceEntry;delete result.advanceEntry;
+      if(!state.entries.some(e=>e.id===entry.id))state.entries.push(entry);
+    }
     const list=state[kind],idx=list.findIndex(x=>x.id===result.id);
     if(remove){if(idx>=0)list.splice(idx,1);}else if(idx>=0)list[idx]=result;else list.push(result);
   }else{
     const next=structuredClone(state), list=next[kind], idx=record?list.findIndex(x=>x.id===record.id):-1;
+    body={...body};
+    const advance=body.advance;delete body.advance;
+    if(kind==='projects'&&!remove){
+      if(!Object.hasOwn(stageOptions(body.service||''),body.stage))throw new Error('Выберите этап для направления сделки.');
+      if(body.stage==='lost'&&!body.lossReason?.trim())throw new Error('Укажите причину провала сделки.');
+      if(body.stage!=='lost')body.lossReason='';
+      body.tentative=Boolean(record?.tentative&&record.stage===body.stage);
+    }
+    if(kind==='tasks'&&!remove)body.creatorId=record?.creatorId||state.userId;
+    if(kind==='entries'&&body.paymentKind==='advance'&&(body.direction!=='in'||!body.projectId))throw new Error('Для предоплаты выберите доход и связанную сделку.');
     if(remove&&kind==='projects'&&next.entries.some(e=>e.projectId===record.id))throw new Error('Перед удалением сделки отвяжите её финансовые операции.');
     if(remove&&kind==='projects'&&next.tasks.some(t=>t.projectId===record.id))throw new Error('Перед удалением сделки отвяжите её задачи.');
     if(remove)list.splice(idx,1);
     else if(record)list[idx]={...body,id:record.id,revision:record.revision+1};
     else list.push({...body,id:'d'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),revision:1});
-    localStorage.setItem(demoKey,JSON.stringify(next));state=next;
+    if(advance)next.entries.push({id:'a'+advance.token,projectId:record?.id||list.at(-1).id,revision:1,direction:'in',paymentKind:'advance',category:'Предоплата',title:'Предоплата по сделке',note:'',cents:advance.cents,date:advance.date});
+    localStorage.setItem(demoStore(),JSON.stringify(next));state=next;
   }
 }
 function formError(message){const el=$('#form-error');if(el){el.hidden=false;el.textContent=message;}else notify(message);}
 async function errorResponse(err){
   if(err.status===401&&user){dialog.close();user='';state=demo();render();login();formError('Сессия истекла. Войдите снова.');}
-  else if(err.status===409){dialog.close();await refreshLive();notify(err.message);}
+  else if(err.status===409||err.status===404){dialog.close();await refreshLive(true);notify(err.message);}
   else formError(err.message==='Failed to fetch'?'Сервер недоступен. Изменения не сохранены.':err.message);
 }
 function busy(value){
-  saving=value;for(const b of dialog.querySelectorAll('button'))b.disabled=value;
+  saving=value;
+  if(value){for(const b of dialog.querySelectorAll('button:not(:disabled)')){b.disabled=true;b.dataset.saving='1';}}
+  else {for(const b of dialog.querySelectorAll('button[data-saving]')){b.disabled=false;delete b.dataset.saving;}}
 }
 document.addEventListener('submit',async ev=>{
   ev.preventDefault();if(saving)return;
   const form=ev.target,data=Object.fromEntries(new FormData(form));busy(true);
   try{
+    if(form.id==='board-form'){
+      const title=data.title.trim();if(!title)throw new Error('Введите название канбана.');
+      let board;
+      if(user)board=await api('boards','POST',{title});
+      else{
+        if(demoBoards().some(b=>b.title.toLowerCase()===title.toLowerCase()))throw new Error('Канбан с таким названием уже есть.');
+        board={id:randomKey(),title};localStorage.setItem(demoBoardsKey,JSON.stringify([...demoBoards(),board]));
+      }
+      state.boards=[...state.boards,board];dialog.close();await switchBoard(board.id);notify('Канбан создан');return;
+    }
+    if(form.id==='employee-form'){
+      const boards=new FormData(form).getAll('board');
+      if(!boards.length)throw new Error('Выберите хотя бы один канбан.');
+      const member=teamSnapshot.find(m=>m.id===form.dataset.id);
+      if(member){
+        await api('team/'+member.id,'PUT',{boards,revision:member.revision});await teamDialog();notify('Доступ сохранён');
+      }else{
+        const login=data.login.trim().toLowerCase();
+        await api('team','POST',{name:data.name.trim(),login,password:data.password,boards});
+        showDialog(`${modalHead('Сотрудник добавлен')}<p>Передайте сотруднику данные для первого входа.</p>
+        <dl class="new-account"><dt>Логин</dt><dd>${esc(login)}</dd><dt>Временный пароль</dt><dd>${esc(data.password)}</dd></dl>
+        <p>При первом входе CRM предложит задать личный пароль.</p><div class="modal-actions">${btn('close','Готово','primary')}</div>`);
+      }
+      const updated=await api('state/'+state.boardId);state=updated;render();return;
+    }
+    if(form.id==='pipeline-form'){
+      const stages=collectStages(),error=validateStages(stages,state.projects);
+      if(error)throw new Error(error);
+      const payload={revision:pipelineDraft.revision,stages,boardId:state.boardId};
+      if(user)state.pipeline=await api('pipeline','PUT',payload);
+      else {
+        const latest=demo(), revision=latest.pipeline.revision;
+        if(revision!==payload.revision)throw new Error('Воронка изменилась в другой вкладке. Откройте настройки заново.');
+        const next={...latest,pipeline:{stages,revision:revision+1}};
+        const linkedError=validateStages(stages,latest.projects);if(linkedError)throw new Error(linkedError);
+        localStorage.setItem(demoStore(),JSON.stringify(next));state=next;
+      }
+      dialog.close();render();notify('Этапы воронки сохранены');return;
+    }
     if(form.id==='login-form'||form.id==='first-login-form'){
       if(form.id==='first-login-form'){
         if(data.password!==data.confirm)throw new Error('Пароли не совпадают.');
@@ -335,7 +514,7 @@ document.addEventListener('submit',async ev=>{
         const result=await api('login','POST',data);
         if(result.mustChange){firstLogin(result.login);return;}
       }
-      const latest=await api('state');mobileStage=latest.projects.find(p=>p.stage!=='done')?.stage||'lead';user=latest.user;state=latest;serverUnavailable=false;
+      const latest=await preferredBoard(await api('state'));mobileStage=latest.projects.find(openDeal)?.stage||'lead';user=latest.user;state=latest;serverUnavailable=false;
       dialog.close();render();notify('Вы вошли в рабочее пространство');return;
     }
     const {kind,record,live}=dialogRecord;
@@ -343,6 +522,14 @@ document.addEventListener('submit',async ev=>{
     for(const k of Object.keys(data))data[k]=data[k].trim();
     if(!data.title||('category' in data&&!data.category))throw new Error('Заполните название и обязательные поля.');
     if('amount' in data){data.cents=Math.round(Number(data.amount||0)*100);delete data.amount;}
+    if(kind==='projects'){
+      const cents=Math.round(Number(data.advanceAmount||0)*100);
+      if(cents){
+        if(!data.advanceDate)throw new Error('Укажите дату получения предоплаты.');
+        data.advance={token:dialogRecord.advanceToken,cents,date:data.advanceDate};
+      }
+      delete data.advanceDate;delete data.advanceAmount;
+    }
     await mutate(kind,record,data);
     if(kind==='projects')mobileStage=data.stage;
     if(kind==='events'){calendarDay=data.date;weekDay=data.date;}
@@ -352,16 +539,33 @@ document.addEventListener('submit',async ev=>{
 });
 dialog.addEventListener('close',()=>{if(!dialog.open)document.body.classList.remove('modal-open');});
 dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
-async function refreshLive(){
-  if(!user||saving||dialog.open)return;
-  try{const latest=await api('state');if(!user||saving||dialog.open)return;if(JSON.stringify(latest)!==JSON.stringify(state)){state=latest;render();}}
-  catch(err){if(err.status===401){user='';state=demo();render();notify('Сессия истекла. Открыта демонстрация.');}}
+async function refreshLive(force=false){
+  force=force===true;
+  if(!user||(!force&&saving)||dialog.open)return;
+  try{const board=state.boardId,epoch=boardChange;const latest=await api('state/'+board);if(!user||(!force&&saving)||dialog.open||epoch!==boardChange||state.boardId!==board)return;if(JSON.stringify(latest)!==JSON.stringify(state)){state=latest;render();}}
+  catch(err){if(err.status===404&&user){state=await api('state');taskProject='';render();}else if(err.status===401){user='';state=demo();render();notify('Войдите в CRM заново.');}}
 }
 document.addEventListener('click',async ev=>{
   const b=ev.target.closest('[data-action]');if(!b||saving)return;
   const {action,kind,id,stage,day,month}=b.dataset;
   try{
     if(action==='close'){dialog.close();return;}
+    if(action==='board-new'){
+      showDialog(`${modalHead('Новый канбан')}<form id="board-form">${field('Название канбана',input('title','','required maxlength="60" autofocus'),true)}${errorBox}<div class="modal-actions">${btn('close','Отмена','subtle')}<button class="primary">Создать канбан</button></div></form>`);return;
+    }
+    if(action==='team'){await teamDialog();return;}
+    if(action==='team-add'||action==='team-edit'){employeeForm(teamSnapshot.find(m=>m.id===id));return;}
+    if(action==='pipeline'){
+      pipelineDraft=structuredClone(state.pipeline);pipelineEditor();return;
+    }
+    if(action.startsWith('pipeline-')){
+      const stages=collectStages(),row=b.closest('.pipeline-row'),pos=stages.findIndex(s=>s.id===row?.dataset.key);
+      let focus;
+      if(action==='pipeline-add'){focus='s_'+randomKey();stages.push({id:focus,label:'',service:serviceFilter==='all'?'':serviceFilter});}
+      else if(action==='pipeline-remove'){if(pos>=0)stages.splice(pos,1);}
+      else if(pos>=0){const target=pos+(action==='pipeline-up'?-1:1);if(target>=0&&target<stages.length){focus=stages[pos].id;[stages[pos],stages[target]]=[stages[target],stages[pos]];}}
+      pipelineDraft.stages=stages;pipelineEditor(focus);return;
+    }
     if(action==='login'){login();return;}
     if(action==='logout'){
       const endpoint=await deviceEndpoint().catch(()=>'');
@@ -393,7 +597,7 @@ document.addEventListener('click',async ev=>{
         state.notices.forEach(n=>{if(single?n.id===noticeId:n.id<=noticeId)n.seen=1;});
       }
       render();
-      if(single){const task=state.tasks.find(t=>t.id===id);if(task)editor('tasks',task);}
+      if(single){const board=state.notices.find(n=>n.id===noticeId)?.boardId;if(board&&board!==state.boardId)await switchBoard(board);const task=state.tasks.find(t=>t.id===id);if(task)editor('tasks',task);}
       return;
     }
     if(action==='new'){editor(kind,null,stage);return;}
@@ -418,30 +622,59 @@ document.addEventListener('click',async ev=>{
 });
 document.addEventListener('input',ev=>{if(ev.target.id==='project-search'){query=ev.target.value;$('.board').innerHTML=board();$('.stage-picker').innerHTML=stagePicker();}});
 document.addEventListener('change',ev=>{
+  if(ev.target.name==='service'&&ev.target.form?.elements.stage){
+    const selector=ev.target.form.elements.stage,options=stageOptions(ev.target.value);
+    const stage=Object.hasOwn(options,selector.value)?selector.value:Object.keys(options)[0];
+    selector.innerHTML=Object.entries(options).map(([id,label])=>`<option value="${esc(id)}">${esc(label)}</option>`).join('');
+    selector.value=stage;syncLossField(ev.target.form);
+  }
+  if(ev.target.name==='stage'&&ev.target.form?.elements.lossReason)syncLossField(ev.target.form);
+  if(ev.target.name==='activeBoard'){switchBoard(ev.target.value).catch(err=>{render();errorResponse(err);});return;}
   if(ev.target.name==='taskProject'){taskProject=ev.target.value;render();$('[name=taskProject]').focus();}
   if(ev.target.name==='serviceFilter'){serviceFilter=ev.target.value;render();document.querySelector('[name=serviceFilter]').focus();}
   if(ev.target.id==='chart-months'){graphMonths=Number(ev.target.value);render();$('#chart-months').focus();}
   if(ev.target.id==='direction'){direction=ev.target.value;render();$('#direction').focus();}
 });
-document.addEventListener('dragstart',ev=>{const card=ev.target.closest('.deal');if(card)ev.dataTransfer.setData('text/plain',card.dataset.id);});
+let draggedBoard=null, scrollSpeed=0, scrollFrame=0;
+function scrollDuringDrag(){
+  scrollFrame=0;
+  if(!draggedBoard||!scrollSpeed)return;
+  const left=draggedBoard.scrollLeft;
+  draggedBoard.scrollLeft+=scrollSpeed;
+  if(draggedBoard.scrollLeft!==left)scrollFrame=requestAnimationFrame(scrollDuringDrag);
+}
+function endBoardDrag(){draggedBoard=null;scrollSpeed=0;cancelAnimationFrame(scrollFrame);scrollFrame=0;}
+document.addEventListener('dragstart',ev=>{const card=ev.target.closest('.deal');if(card){ev.dataTransfer.setData('text/plain',card.dataset.id);draggedBoard=card.closest('.sales-board');}});
+document.addEventListener('dragover',ev=>{
+  if(!draggedBoard)return;
+  const rect=draggedBoard.getBoundingClientRect();
+  const within=ev.clientY>=rect.top&&ev.clientY<=rect.bottom&&ev.clientX>=rect.left&&ev.clientX<=rect.right;
+  scrollSpeed=within&&ev.clientX>rect.right-48?12:within&&ev.clientX<rect.left+48?-12:0;
+  if(scrollSpeed&&!scrollFrame)scrollFrame=requestAnimationFrame(scrollDuringDrag);
+});
 document.addEventListener('dragover',ev=>{const lane=ev.target.closest('.lane');if(lane){ev.preventDefault();lane.classList.add('over');}});
 document.addEventListener('dragleave',ev=>{const lane=ev.target.closest('.lane');if(lane&&!lane.contains(ev.relatedTarget))lane.classList.remove('over');});
-document.addEventListener('dragend',()=>document.querySelectorAll('.over').forEach(l=>l.classList.remove('over')));
+document.addEventListener('dragend',()=>{endBoardDrag();document.querySelectorAll('.over').forEach(l=>l.classList.remove('over'));});
 document.addEventListener('drop',async ev=>{
+  endBoardDrag();
   const lane=ev.target.closest('.lane');if(!lane)return;ev.preventDefault();lane.classList.remove('over');
   const project=state.projects.find(p=>p.id===ev.dataTransfer.getData('text/plain'));if(!project||project.stage===lane.dataset.stage)return;
+  if(!Object.hasOwn(stageOptions(project.service||''),lane.dataset.stage)){notify('Этот этап относится к другому направлению');return;}
+  if(lane.dataset.stage==='lost'){
+    editor('projects',project);const form=$('#record-form');form.elements.stage.value='lost';syncLossField(form);form.elements.lossReason.focus();return;
+  }
   try{await mutate('projects',project,{...project,stage:lane.dataset.stage});render();notify('Этап проекта изменён');}catch(err){await errorResponse(err);}
 });
 window.addEventListener('hashchange',()=>{if(state){render();window.scrollTo(0,0);$('#content').focus({preventScroll:true});}});
 window.addEventListener('focus',refreshLive);
 setInterval(()=>{if(!document.hidden&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))refreshLive();},20000);
-window.addEventListener('storage',ev=>{if(!user&&!dialog.open&&ev.key===demoKey){state=demo();render();}});
+window.addEventListener('storage',ev=>{if(!user&&!dialog.open&&(ev.key===demoStore()||ev.key===demoBoardsKey)){state=demo();render();}});
 async function start(){
   if(publishedDemo){state=demo();render();return;}
   try{
     const latest=await api('state');
     if(latest.mustChange){state=demo();render();firstLogin(latest.login);return;}
-    state=latest;user=state.user;mobileStage=state.projects.find(p=>p.stage!=='done')?.stage||'lead';
+    state=await preferredBoard(latest);user=state.user;mobileStage=state.projects.find(openDeal)?.stage||'lead';
   }
   catch(err){serverUnavailable=err.status!==401;state=demo();}
   render();if((protectedWorkspace||location.hash==='#login')&&!user&&!serverUnavailable)login();
